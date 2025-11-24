@@ -1,0 +1,107 @@
+# User Profile Configuration
+# This file defines your skills, preferences, and job search criteria
+
+skills:
+  # Core frontend skills
+  - React
+  - TypeScript
+  - JavaScript
+  - Node.js
+  - Lit
+  - Web Components
+  - Micro-frontends
+  - HTML
+  - CSS
+
+  # Additional frontend tools
+  - Webpack
+  - Vite
+  - Next.js
+
+  # Testing
+  - Jest
+  - Cypress
+  - Playwright
+
+  # Other
+  - Git
+  - Docker
+  - CI/CD
+
+experience_years: 10
+
+desired_roles:
+  - Frontend Lead
+  - Senior Frontend Developer
+  - Senior Frontend Engineer
+  - Staff Frontend Engineer
+  - Principal Frontend Engineer
+  - Lead Frontend Engineer
+
+preferences:
+  # Remote work requirement
+  remote_requirement: required  # Options: required, preferred, flexible, onsite
+
+  # Location preferences (in order of preference)
+  location_preferences:
+    - Portugal
+    - Remote EU
+    - Remote Europe
+    - Remote Worldwide
+
+  # Minimum salary (annual, in EUR)
+  salary_minimum: 60000
+
+  # Company size preference
+  company_size_range:
+    - 50-200
+    - 200-500
+    - 500-1000
+
+  # Company stage preference
+  funding_stage:
+    - Series A
+    - Series B
+    - Series C
+    - Profitable
+
+  # Keywords to avoid (dealbreakers)
+  avoid_keywords:
+    - Java backend
+    - PHP
+    - .NET
+    - full-stack backend heavy
+    - WordPress
+
+  # Must-have keywords (at least one required)
+  must_have_keywords:
+    - React
+    - TypeScript
+    - Frontend
+    - Micro-frontend
+    - Web Components
+
+  # Nice-to-have indicators
+  positive_signals:
+    - remote-first
+    - async communication
+    - distributed team
+    - engineering blog
+    - open source
+    - modern stack
+    - test-driven
+    - documentation culture
+
+# Target companies to track
+target_companies:
+  # High priority
+  - name: Rohde & Schwarz
+    domain: rohde-schwarz.com
+    priority: high
+    check_frequency_days: 3
+
+  # Add more companies here as you discover them
+  # - name: Company Name
+  #   domain: company.com
+  #   priority: medium
+  #   check_frequency_days: 7
