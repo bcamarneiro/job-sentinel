@@ -10,7 +10,7 @@ from .models import (
     UserInteraction,
     UserProfile,
 )
-from .session import SessionLocal, engine, get_db, init_db
+from .session import SessionLocal, engine, get_db, get_session, init_db
 
 __all__ = [
     "Base",
@@ -24,5 +24,6 @@ __all__ = [
     "SessionLocal",
     "engine",
     "get_db",
+    "get_session",
     "init_db",
 ]

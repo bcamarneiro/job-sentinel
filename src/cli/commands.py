@@ -10,7 +10,7 @@ from rich.console import Console
 from rich.table import Table
 
 from src.config import settings
-from src.database import Company, JobPosting, MatchScore, get_db, init_db
+from src.database import Company, JobPosting, MatchScore, get_db, get_session, init_db
 from src.matchers import MatcherService, SimpleMatcher
 from src.scrapers import (
     BambooHRScraper,
@@ -21,6 +21,7 @@ from src.scrapers import (
     WeWorkRemotelyScraper,
     WorkableScraper,
 )
+from src.services import CompanyService, JobService, MatchingService, ScraperService
 
 app = typer.Typer(help="Job Intelligence System - Find and match job opportunities")
 console = Console()
@@ -53,50 +54,45 @@ def init(
 @app.command()
 def scrape(
     company_name: str = typer.Argument(..., help="Company name to scrape"),
-    company_domain: str = typer.Argument(..., help="Company domain or Greenhouse board ID"),
+    company_domain: str = typer.Argument(..., help="Company domain or board ID"),
     source: str = typer.Option("greenhouse", "--source", "-s", help="Job board source"),
 ):
     """Scrape jobs for a specific company."""
     console.print(f"[cyan]Scraping jobs for {company_name} from {source}...[/cyan]")
 
-    # Get or create company
-    with next(get_db()) as db:
-        company = db.query(Company).filter(Company.name == company_name).first()
-        if not company:
-            company = Company(name=company_name, domain=company_domain)
-            db.add(company)
-            db.commit()
-            db.refresh(company)
+    try:
+        with get_session() as db:
+            # Initialize services
+            company_service = CompanyService(db)
+            job_service = JobService(db)
+            scraper_service = ScraperService(db)
 
-        # Scrape jobs
-        if source == "greenhouse":
-            with GreenhouseScraper() as scraper:
-                jobs = scraper.scrape_company(company_name, company_domain)
+            # Get or create company
+            company, was_created = company_service.add_or_update_company(
+                name=company_name,
+                domain=company_domain,
+            )
 
-                console.print(f"[green]Found {len(jobs)} jobs[/green]")
+            if was_created:
+                console.print(f"[green]Added company: {company_name}[/green]")
+            else:
+                console.print(f"[dim]Company exists: {company_name}[/dim]")
 
-                # Save to database
-                saved_count = 0
-                for job_data in jobs:
-                    # Check if job already exists
-                    existing = db.query(JobPosting).filter(JobPosting.url == job_data.url).first()
-                    if existing:
-                        console.print(f"[yellow]Skipping duplicate: {job_data.title}[/yellow]")
-                        continue
+            # Scrape jobs
+            jobs = scraper_service.scrape_company(company_name, source, company_domain)
+            console.print(f"[green]Found {len(jobs)} jobs[/green]")
 
-                    # Create job posting
-                    job = JobPosting(
-                        company_id=company.id,
-                        **job_data.to_dict(),
-                    )
-                    db.add(job)
-                    saved_count += 1
+            # Save to database
+            saved_count = job_service.add_jobs(jobs, company.id)
+            console.print(f"[green]✓ Saved {saved_count} new jobs to database[/green]")
 
-                db.commit()
-                console.print(f"[green]✓ Saved {saved_count} new jobs to database[/green]")
-        else:
-            console.print(f"[red]Source '{source}' not implemented yet[/red]")
-            raise typer.Exit(1)
+    except ValueError as e:
+        console.print(f"[red]Error: {e}[/red]")
+        raise typer.Exit(1)
+    except Exception as e:
+        console.print(f"[red]Unexpected error: {e}[/red]")
+        logger.exception("Error in scrape command")
+        raise typer.Exit(1)
 
 
 @app.command()
@@ -188,153 +184,100 @@ def discover(
 
             # Send progress update for database insertion
 
-            with next(get_db()) as db:
+            with get_session() as db:
+                # Initialize services
+                company_service = CompanyService(db)
+                job_service = JobService(db)
+                scraper_service = ScraperService(db)
+
                 added_count = 0
                 updated_count = 0
                 scrape_count = 0
 
-            for comp_data in enriched:
-                company_name = comp_data.get("name")
-                domain = comp_data.get("domain")
-                careers_url = comp_data.get("careers_url")
+                for comp_data in enriched:
+                    company_name = comp_data.get("name")
+                    domain = comp_data.get("domain")
+                    careers_url = comp_data.get("careers_url")
 
-                if not company_name:
-                    continue
+                    if not company_name:
+                        continue
 
-                # Check if company exists
-                existing = db.query(Company).filter(Company.name == company_name).first()
-
-                if existing:
-                    console.print(f"  [yellow]Already in DB: {company_name}[/yellow]")
-
-                    # Update careers URL if we found a better one
-                    if careers_url and not existing.website:
-                        existing.website = careers_url
-                        db.commit()
-                        updated_count += 1
-                        console.print(f"    Updated careers URL")
-
-                    company = existing
-                else:
-                    # Add new company
-                    company = Company(
+                    # Add or update company using service
+                    company, was_created = company_service.add_or_update_company(
                         name=company_name,
                         domain=domain,
                         website=careers_url,
-                        scrape_frequency_days=7,  # Default to weekly
                     )
-                    db.add(company)
-                    db.commit()
-                    db.refresh(company)
-                    added_count += 1
-                    console.print(f"  [green]✓ Added: {company_name}[/green]")
 
-                # Check if we should scrape
-                if scrape and careers_url:
-                    should_scrape = False
-
-                    if not company.last_scraped_at:
-                        should_scrape = True
-                        console.print(f"    [cyan]Never scraped, scraping now...[/cyan]")
+                    if was_created:
+                        added_count += 1
+                        console.print(f"  [green]✓ Added: {company_name}[/green]")
                     else:
-                        next_scrape = company.last_scraped_at + timedelta(days=company.scrape_frequency_days)
-                        if datetime.now() >= next_scrape:
+                        console.print(f"  [yellow]Already in DB: {company_name}[/yellow]")
+                        if careers_url and not company.website:
+                            company = company_service.update_company(company, website=careers_url)
+                            updated_count += 1
+                            console.print(f"    Updated careers URL")
+
+                    # Check if we should scrape
+                    if scrape and careers_url:
+                        should_scrape = False
+
+                        if not company.last_scraped_at:
                             should_scrape = True
-                            console.print(f"    [cyan]Last scraped {company.last_scraped_at.date()}, scraping now...[/cyan]")
+                            console.print("    [cyan]Never scraped, scraping now...[/cyan]")
                         else:
-                            console.print(f"    [dim]Last scraped {company.last_scraped_at.date()}, skipping[/dim]")
+                            next_scrape = company.last_scraped_at + timedelta(days=company.scrape_frequency_days)
+                            if datetime.now() >= next_scrape:
+                                should_scrape = True
+                                console.print(f"    [cyan]Last scraped {company.last_scraped_at.date()}, scraping now...[/cyan]")
+                            else:
+                                console.print(f"    [dim]Last scraped {company.last_scraped_at.date()}, skipping[/dim]")
 
-                    if should_scrape:
-                        # Detect job board type and scrape
-                        job_board_type = comp_data.get("job_board_type", "unknown")
+                        if should_scrape:
+                            # Detect job board type
+                            job_board_type = comp_data.get("job_board_type", "unknown")
 
-                        # Select appropriate scraper
-                        scraper_class = None
-                        board_id = None
-                        import re
+                            # Extract board identifier from URL
+                            board_id = scraper_service.extract_board_identifier(careers_url, job_board_type)
 
-                        if job_board_type == "greenhouse":
-                            board_match = re.search(r"boards\.greenhouse\.io/([^/]+)", careers_url)
-                            if board_match:
-                                scraper_class = GreenhouseScraper
-                                board_id = board_match.group(1)
+                            if job_board_type in ["greenhouse", "lever", "workable", "bamboohr"] and board_id:
+                                try:
+                                    # Use scraper service
+                                    jobs = scraper_service.scrape_company(company_name, job_board_type, board_id)
 
-                        elif job_board_type == "lever":
-                            board_match = re.search(r"jobs\.lever\.co/([^/]+)", careers_url) or \
-                                        re.search(r"lever\.co/([^/]+)", careers_url)
-                            if board_match:
-                                scraper_class = LeverScraper
-                                board_id = board_match.group(1)
+                                    # Save jobs using job service
+                                    saved = job_service.add_jobs(jobs, company.id)
 
-                        elif job_board_type == "workable":
-                            board_match = re.search(r"([^.]+)\.workable\.com", careers_url)
-                            if board_match:
-                                scraper_class = WorkableScraper
-                                board_id = board_match.group(1)
-
-                        elif job_board_type == "bamboohr":
-                            board_match = re.search(r"([^.]+)\.bamboohr\.com", careers_url)
-                            if board_match:
-                                scraper_class = BambooHRScraper
-                                board_id = board_match.group(1)
-
-                        if scraper_class and board_id:
-                            try:
-                                with scraper_class() as scraper:
-                                    jobs = scraper.scrape_company(company_name, board_id)
-
-                                    # Save jobs
-                                    saved = 0
-                                    for job_data in jobs:
-                                        existing_job = db.query(JobPosting).filter(JobPosting.url == job_data.url).first()
-                                        if not existing_job:
-                                            job = JobPosting(company_id=company.id, **job_data.to_dict())
-                                            db.add(job)
-                                            saved += 1
-
-                                    db.commit()
+                                    # Update last scraped time
                                     company.last_scraped_at = datetime.now()
-                                    db.commit()
+                                    db.flush()
 
                                     console.print(f"    [green]✓ Scraped {saved} new jobs[/green]")
                                     scrape_count += saved
-                            except Exception as e:
-                                console.print(f"    [red]Scrape failed: {e}[/red]")
-                        else:
-                            # Use generic Playwright scraper for custom/unknown job boards
-                            if careers_url and job_board_type in ["custom", "unknown"]:
+                                except Exception as e:
+                                    console.print(f"    [red]Scrape failed: {e}[/red]")
+                            elif job_board_type in ["custom", "unknown"]:
                                 try:
                                     console.print(f"    [yellow]Using generic scraper for {job_board_type} job board[/yellow]")
 
-                                    # Run sync Playwright scraper in a thread to avoid async conflicts
+                                    # Run sync Playwright scraper in a thread
                                     def run_generic_scraper(comp_name=company_name, url=careers_url):
                                         with GenericPlaywrightScraper() as scraper:
                                             return scraper.scrape_company(comp_name, url)
 
                                     jobs = await asyncio.to_thread(run_generic_scraper)
 
-                                    # Save jobs
-                                    saved = 0
-                                    for job_data in jobs:
-                                        try:
-                                            existing_job = db.query(JobPosting).filter(JobPosting.url == job_data.url).first()
-                                            if not existing_job:
-                                                job = JobPosting(company_id=company.id, **job_data.to_dict())
-                                                db.add(job)
-                                                saved += 1
-                                        except Exception:
-                                            # Skip duplicate or invalid jobs
-                                            db.rollback()
-                                            continue
+                                    # Save jobs using job service
+                                    saved = job_service.add_jobs(jobs, company.id)
 
-                                    db.commit()
+                                    # Update last scraped time
                                     company.last_scraped_at = datetime.now()
-                                    db.commit()
+                                    db.flush()
 
                                     console.print(f"    [green]✓ Scraped {saved} new jobs[/green]")
                                     scrape_count += saved
                                 except Exception as e:
-                                    db.rollback()
                                     console.print(f"    [red]Generic scraper failed: {e}[/red]")
                             else:
                                 console.print(f"    [yellow]Job board type '{job_board_type}' not supported yet[/yellow]")
@@ -347,46 +290,16 @@ def discover(
             if match_jobs and scrape_count > 0:
                 console.print("\n[cyan]Step 4: Matching jobs...[/cyan]")
 
-                # Send matching progress update
+                # Initialize matching service
+                matching_service = MatchingService(db)
 
-                # Get unmatched jobs
-                unmatched = (
-                    db.query(JobPosting)
-                    .outerjoin(MatchScore)
-                    .filter(JobPosting.status == "active")
-                    .filter(MatchScore.id == None)
-                    .limit(100)
-                    .all()
-                )
+                # Match all unmatched jobs
+                matched_count = matching_service.match_unmatched_jobs(limit=100)
 
-                if unmatched:
-                    matcher_service = MatcherService()
-                    matched_count = 0
-                    high_score_matches = []
-
-                    for job in unmatched:
-                        match_result = matcher_service.match_job(job)
-
-                        match_score = MatchScore(
-                            job_id=job.id,
-                            score=match_result.score,
-                            reasoning=match_result.reasoning,
-                            skills_match=match_result.skills_match,
-                            role_match=match_result.role_match,
-                            location_match=match_result.location_match,
-                        )
-                        db.add(match_score)
-
-                        if match_result.score >= settings.min_match_score:
-                            matched_count += 1
-                            console.print(f"  ✓ {job.company.name}: {job.title[:40]} - {match_result.score:.0f}/100")
-
-                        # Track high-score matches for notifications
-                        if match_result.score >= settings.notify_min_score:
-                            high_score_matches.append((job, match_score))
-
-                    db.commit()
+                if matched_count > 0:
                     console.print(f"\n[green]✓ Found {matched_count} good matches[/green]")
+                else:
+                    console.print(f"\n[yellow]No jobs matched above threshold[/yellow]")
 
         except Exception as e:
             console.print(f"[red]Unexpected error: {e}[/red]")
@@ -428,16 +341,12 @@ def match(
         console.print(f"[yellow]  Parser: {matcher_info['parser_model']}[/yellow]")
         console.print(f"[yellow]  Matcher: {matcher_info['matcher_model']}[/yellow]")
 
-    with next(get_db()) as db:
-        # Get active jobs without match scores
-        jobs = (
-            db.query(JobPosting)
-            .outerjoin(MatchScore)
-            .filter(JobPosting.status == "active")
-            .filter(MatchScore.id == None)
-            .limit(limit)
-            .all()
-        )
+    with get_session() as db:
+        # Initialize job service
+        job_service = JobService(db)
+
+        # Get unmatched jobs
+        jobs = job_service.get_unmatched_jobs(limit=limit)
 
         if not jobs:
             console.print("[yellow]No new jobs to match[/yellow]")
@@ -446,7 +355,6 @@ def match(
         console.print(f"[cyan]Processing {len(jobs)} jobs...[/cyan]")
 
         matched_count = 0
-        high_score_matches = []
 
         # Phase 2 requires async
         if matcher_service.use_llm_matching:
@@ -473,10 +381,6 @@ def match(
                         matched_count += 1
                         console.print(f"  ✓ Score: {match_result.score:.0f}/100")
 
-                    # Track high-score matches for notifications
-                    if match_result.score >= settings.notify_min_score:
-                        high_score_matches.append((job, match_score))
-
             asyncio.run(match_jobs_async())
         else:
             # Phase 1 is synchronous
@@ -497,10 +401,6 @@ def match(
                 if match_result.score >= min_score:
                     matched_count += 1
 
-                # Track high-score matches for notifications
-                if match_result.score >= settings.notify_min_score:
-                    high_score_matches.append((job, match_score))
-
         db.commit()
         console.print(f"[green]✓ Matched {matched_count} jobs above {min_score} score[/green]")
 
@@ -514,19 +414,16 @@ def list(
     company: Optional[str] = typer.Option(None, "--company", "-c", help="Filter by company"),
 ):
     """List matched jobs."""
-    with next(get_db()) as db:
-        query = (
-            db.query(JobPosting, MatchScore)
-            .join(MatchScore)
-            .join(Company)
-            .filter(MatchScore.score >= min_score)
-            .order_by(MatchScore.score.desc())
+    with get_session() as db:
+        # Initialize job service
+        job_service = JobService(db)
+
+        # Get matched jobs
+        results = job_service.get_matched_jobs(
+            min_score=min_score,
+            company_name=company,
+            limit=limit
         )
-
-        if company:
-            query = query.filter(Company.name.ilike(f"%{company}%"))
-
-        results = query.limit(limit).all()
 
         if not results:
             console.print("[yellow]No matching jobs found[/yellow]")
@@ -540,10 +437,10 @@ def list(
         table.add_column("Location", style="magenta")
         table.add_column("Remote", style="blue")
 
-        for job, match in results:
+        for job, match, company in results:
             table.add_row(
                 f"{match.score:.0f}",
-                job.company.name,
+                company.name,
                 job.title[:50],
                 job.location or "N/A",
                 job.remote_policy or "unknown",
@@ -555,8 +452,12 @@ def list(
 @app.command()
 def show(job_id: int = typer.Argument(..., help="Job ID to show")):
     """Show detailed information about a job."""
-    with next(get_db()) as db:
-        job = db.query(JobPosting).filter(JobPosting.id == job_id).first()
+    with get_session() as db:
+        # Initialize job service
+        job_service = JobService(db)
+
+        # Get job by ID
+        job = job_service.get_job_by_id(job_id)
 
         if not job:
             console.print(f"[red]Job {job_id} not found[/red]")
@@ -601,14 +502,14 @@ def export(
         console.print(f"[red]Format '{format}' not supported yet[/red]")
         raise typer.Exit(1)
 
-    with next(get_db()) as db:
-        results = (
-            db.query(JobPosting, MatchScore)
-            .join(MatchScore)
-            .join(Company)
-            .filter(MatchScore.score >= min_score)
-            .order_by(MatchScore.score.desc())
-            .all()
+    with get_session() as db:
+        # Initialize job service
+        job_service = JobService(db)
+
+        # Get matched jobs (no limit for export)
+        results = job_service.get_matched_jobs(
+            min_score=min_score,
+            limit=None
         )
 
         if not results:
@@ -633,10 +534,10 @@ def export(
                 "Reasoning",
             ])
 
-            for job, match in results:
+            for job, match, company in results:
                 writer.writerow([
                     f"{match.score:.1f}",
-                    job.company.name,
+                    company.name,
                     job.title,
                     job.location or "",
                     job.remote_policy or "",
@@ -653,24 +554,23 @@ def export(
 @app.command()
 def stats():
     """Show database statistics."""
-    with next(get_db()) as db:
-        total_companies = db.query(Company).count()
-        total_jobs = db.query(JobPosting).count()
-        active_jobs = db.query(JobPosting).filter(JobPosting.status == "active").count()
-        matched_jobs = db.query(MatchScore).count()
+    with get_session() as db:
+        # Initialize services
+        company_service = CompanyService(db)
+        job_service = JobService(db)
+        matching_service = MatchingService(db)
 
-        high_matches = (
-            db.query(MatchScore)
-            .filter(MatchScore.score >= settings.high_priority_threshold)
-            .count()
-        )
+        # Get stats from services
+        company_stats = company_service.get_company_stats()
+        job_stats = job_service.get_job_stats()
+        match_stats = matching_service.get_match_stats()
 
         console.print("\n[bold cyan]Job Intelligence System Statistics[/bold cyan]\n")
-        console.print(f"[green]Companies tracked:[/green] {total_companies}")
-        console.print(f"[green]Total jobs:[/green] {total_jobs}")
-        console.print(f"[green]Active jobs:[/green] {active_jobs}")
-        console.print(f"[green]Matched jobs:[/green] {matched_jobs}")
-        console.print(f"[yellow]High-priority matches (≥{settings.high_priority_threshold}):[/yellow] {high_matches}\n")
+        console.print(f"[green]Companies tracked:[/green] {company_stats['total_companies']}")
+        console.print(f"[green]Total jobs:[/green] {job_stats['total_jobs']}")
+        console.print(f"[green]Active jobs:[/green] {job_stats['active_jobs']}")
+        console.print(f"[green]Matched jobs:[/green] {match_stats['total_matches']}")
+        console.print(f"[yellow]High-priority matches (≥{settings.high_priority_threshold}):[/yellow] {match_stats['high_priority_matches']}\n")
 
 
 @app.command()
@@ -787,7 +687,7 @@ def discover_from_aggregators(
         # Add to database
         console.print("\n[cyan]Adding to database...[/cyan]")
 
-        with next(get_db()) as db:
+        with get_session() as db:
             added_count = 0
             updated_count = 0
             skipped_count = 0

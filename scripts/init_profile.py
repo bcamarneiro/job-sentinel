@@ -9,7 +9,8 @@ import yaml
 # Add src to path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from src.database import UserProfile, get_db
+from src.database import UserProfile
+from src.database.session import get_session
 
 
 def init_profile(profile_path: str = "config/profile.yaml") -> None:
@@ -29,7 +30,7 @@ def init_profile(profile_path: str = "config/profile.yaml") -> None:
     preferences = profile_data.get("preferences", {})
 
     # Save to database
-    with next(get_db()) as db:
+    with get_session() as db:
         # Check if profile exists
         existing = db.query(UserProfile).first()
 
@@ -50,7 +51,6 @@ def init_profile(profile_path: str = "config/profile.yaml") -> None:
             )
             db.add(profile)
 
-        db.commit()
         print("✓ Profile initialized successfully")
 
 

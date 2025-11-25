@@ -1,5 +1,6 @@
 """Database session management."""
 
+from contextlib import contextmanager
 from typing import Generator
 
 from sqlalchemy import create_engine
@@ -18,11 +19,37 @@ engine = create_engine(
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 
-def get_db() -> Generator[Session, None, None]:
-    """Get database session.
+@contextmanager
+def get_session() -> Generator[Session, None, None]:
+    """Get database session with proper context management.
+
+    This is the recommended way to get a database session.
+    Automatically handles commits and rollbacks.
 
     Usage:
-        with get_db() as db:
+        with get_session() as db:
+            # database operations
+            # auto-commits on success, auto-rollbacks on exception
+    """
+    session = SessionLocal()
+    try:
+        yield session
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+    finally:
+        session.close()
+
+
+def get_db() -> Generator[Session, None, None]:
+    """Get database session (generator for dependency injection).
+
+    This is for FastAPI dependency injection compatibility.
+    For direct usage, prefer get_session() instead.
+
+    Usage (FastAPI):
+        def endpoint(db: Session = Depends(get_db)):
             # use db
     """
     db = SessionLocal()
