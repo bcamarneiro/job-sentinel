@@ -111,8 +111,19 @@ class LLMPlaywrightScraper(BaseScraper):
                 try:
                     # Make URL absolute
                     job_url = job_dict.get("url", "")
+
+                    # Skip jobs with obviously fake URLs
+                    if job_url and self._is_fake_url(job_url):
+                        logger.warning(f"Skipping job with fake URL: {job_dict.get('title')} - {job_url}")
+                        continue
+
+                    # Make URL absolute if it exists
                     if job_url:
                         job_url = urljoin(careers_url, job_url)
+                    else:
+                        # If no URL, use the careers page as fallback
+                        job_url = careers_url
+                        logger.debug(f"No specific URL for {job_dict.get('title')}, using careers page")
 
                     job = JobData(
                         title=job_dict.get("title", "Unknown"),
@@ -136,6 +147,41 @@ class LLMPlaywrightScraper(BaseScraper):
             logger.error(f"Error scraping {company_name}: {e}")
 
         return jobs
+
+    def _is_fake_url(self, url: str) -> bool:
+        """Detect if a URL is fake/hallucinated by the LLM.
+
+        Args:
+            url: URL to check
+
+        Returns:
+            True if the URL appears to be fake
+        """
+        import re
+
+        # Patterns that indicate fake/hallucinated URLs
+        fake_patterns = [
+            r'/jobs?/\d{1,5}$',  # /job/123, /jobs/456
+            r'/positions?/\d{1,5}$',  # /position/123
+            r'/careers?/\d{1,5}$',  # /career/123
+            r'/openings?/\d{1,5}$',  # /opening/123
+            r'/apply/\d{1,5}$',  # /apply/123
+            r'[a-z]+\.com/jobs?/[a-z-]+\d{1,5}$',  # domain.com/jobs/title123
+        ]
+
+        url_lower = url.lower()
+
+        # Check for sequential fake IDs (123, 456, 789, 1011, etc.)
+        sequential_fakes = ['123', '456', '789', '1011', '1213', '1415', '1617', '1819', '2021']
+        if any(fake_id in url_lower for fake_id in sequential_fakes):
+            return True
+
+        # Check patterns
+        for pattern in fake_patterns:
+            if re.search(pattern, url_lower):
+                return True
+
+        return False
 
     def _wait_for_job_content(self, page) -> None:
         """Wait for job content to load on the page.
@@ -247,20 +293,26 @@ class LLMPlaywrightScraper(BaseScraper):
 
 TASK: Extract each job posting into a JSON object with these fields:
 - title: The job title (string, required)
-- url: The URL path to the job details page (string, required - must be a link to view the full job, not the careers page)
+- url: The URL/link to the job details page (string, ONLY if you find an actual link in the HTML - look for <a href> tags. If no link exists, use empty string "")
 - location: Job location or "Remote" (string or null)
 - description: Brief summary of the role (string or null, max 2 sentences)
 - remote_policy: "remote" if remote/WFH, "hybrid" if partial remote, "onsite" if office-based, "unknown" if unclear (string)
 - tech_stack: List of technologies/skills mentioned (array of strings, can be empty)
 
-RULES:
+CRITICAL RULES FOR URLs:
+- ONLY use URLs/hrefs that actually exist in the HTML <a> tags
+- Look for links like <a href="/careers/123"> or <a href="https://company.com/jobs/xyz">
+- If you cannot find a real link in the HTML, use empty string "" for the url field
+- DO NOT invent or make up URLs - empty string is better than a fake URL
+- DO NOT use sequential fake IDs like /jobs/123, /jobs/456 - these are NOT real links
+
+OTHER RULES:
 1. ONLY extract actual job listings - ignore navigation, footers, headers
-2. Each job MUST have both a title AND a specific URL
-3. Return ONLY a JSON array - NO markdown, NO explanations, NO extra text
-4. If no jobs found, return: []
+2. Return ONLY a JSON array - NO markdown, NO explanations, NO extra text
+3. If no jobs found, return: []
 
 EXAMPLE OUTPUT:
-[{{"title":"Software Engineer","url":"/jobs/123","location":"Remote","description":"Build scalable systems","remote_policy":"remote","tech_stack":["Python","AWS"]}}]
+[{{"title":"Software Engineer","url":"/careers/position/xyz789","location":"Remote","description":"Build scalable systems","remote_policy":"remote","tech_stack":["Python","AWS"]}}]
 
 HTML:
 {html}

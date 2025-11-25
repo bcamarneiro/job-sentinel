@@ -44,9 +44,21 @@ for company in companies:
         status = "❌ Never scraped"
         status_color = "red"
 
+    # Get scraper display
+    scraper_display = "Not set"
+    if company.board_type:
+        scraper_emoji = {
+            "greenhouse": "🌱",
+            "lever": "⚙️",
+            "workable": "💼",
+            "bamboohr": "🎋"
+        }.get(company.board_type, "🔧")
+        scraper_display = f"{scraper_emoji} {company.board_type.title()}"
+
     company_stats.append({
         "Status": status,
         "Company": company.name,
+        "Scraper": scraper_display,
         "Website": company.website or "Not set",
         "Jobs": job_count,
         "Last Scrape": last_job.last_seen_at.strftime("%Y-%m-%d %H:%M") if last_job else "Never",
@@ -75,27 +87,31 @@ if min_jobs > 0:
 
 st.markdown(f"**Showing {len(filtered_df)} companies** (filtered from {len(df)})")
 
-# Display company table
-st.dataframe(
-    filtered_df[["Status", "Company", "Website", "Jobs", "Last Scrape"]],
+# Display company table with selection
+event = st.dataframe(
+    filtered_df[["Status", "Company", "Scraper", "Jobs", "Last Scrape"]],
     use_container_width=True,
-    height=500
+    height=500,
+    on_select="rerun",
+    selection_mode="single-row"
 )
 
 # Company details and editing
 st.markdown("---")
 st.subheader("🔧 Company Details & Editing")
 
-# Select company
-company_names = {c.name: c for c in companies}
-selected_name = st.selectbox(
-    "Select a company to view/edit:",
-    options=sorted(company_names.keys()),
-    index=0
-)
+# Get selected row from event
+selected_rows = event.selection.rows if hasattr(event, 'selection') else []
 
-if selected_name:
-    selected_company = company_names[selected_name]
+selected_company = None
+if len(selected_rows) > 0:
+    selected_index = selected_rows[0]
+    selected_company_data = filtered_df.iloc[selected_index]
+
+    # Find the actual company object by ID
+    selected_company = db.query(Company).filter(Company.id == selected_company_data['ID']).first()
+
+if selected_company:
 
     col1, col2 = st.columns([2, 1])
 
@@ -110,12 +126,6 @@ if selected_name:
                 placeholder="https://company.com/careers"
             )
 
-            new_description = st.text_area(
-                "Description (optional)",
-                value=selected_company.description or "",
-                placeholder="Brief description of the company"
-            )
-
             col_a, col_b = st.columns(2)
             with col_a:
                 submitted = st.form_submit_button("💾 Save Changes", use_container_width=True)
@@ -125,7 +135,6 @@ if selected_name:
             if submitted:
                 # Update company
                 selected_company.website = new_url
-                selected_company.description = new_description
                 db.commit()
                 st.success("✓ Company updated successfully!")
                 st.rerun()
@@ -163,6 +172,21 @@ if selected_name:
         else:
             st.metric("Last Scrape", "Never")
 
+        # Show scraper info
+        if selected_company.board_type:
+            scraper_emoji = {
+                "greenhouse": "🌱",
+                "lever": "⚙️",
+                "workable": "💼",
+                "bamboohr": "🎋"
+            }.get(selected_company.board_type, "🔧")
+
+            st.metric("Scraper", f"{scraper_emoji} {selected_company.board_type.title()}")
+            if selected_company.board_identifier:
+                st.caption(f"ID: {selected_company.board_identifier}")
+        else:
+            st.metric("Scraper", "Not configured")
+
         # Show recent jobs
         if job_count > 0:
             st.markdown("**Recent Jobs:**")
@@ -172,6 +196,8 @@ if selected_name:
 
             for job in recent_jobs:
                 st.write(f"• {job.title}")
+else:
+    st.info("👆 Click on a row in the table above to view/edit company details")
 
 # Add new company
 st.markdown("---")

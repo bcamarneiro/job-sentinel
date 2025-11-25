@@ -2,112 +2,133 @@
 
 import streamlit as st
 import pandas as pd
-from sqlalchemy.orm import Session
-from src.database import get_db
-from src.database.models import JobPosting, Company
+from src.database.session import get_session
+from src.services.job import JobService
+from src.services.matching import MatchingService
+from src.config import settings
 
 st.set_page_config(page_title="Jobs", page_icon="📋", layout="wide")
 
 st.title("📋 Job Listings")
 st.markdown("Browse, filter, and match scraped jobs against your profile")
 
-# Get database session
-db = next(get_db())
+# Get database session and services
+with get_session() as db:
+    job_service = JobService(db)
+    matching_service = MatchingService(db)
 
-# Fetch jobs with company information
-jobs = db.query(JobPosting).join(Company).all()
+    # Get job stats
+    job_stats = job_service.get_job_stats()
+    match_stats = matching_service.get_match_stats()
 
-if not jobs:
-    st.warning("⚠️ No jobs found in database. Go to **Scraping** page to scrape companies.")
-    st.stop()
+    # Display stats
+    col1, col2, col3, col4 = st.columns(4)
+    with col1:
+        st.metric("Total Jobs", job_stats['total_jobs'])
+    with col2:
+        st.metric("Active Jobs", job_stats['active_jobs'])
+    with col3:
+        st.metric("Matched Jobs", match_stats['total_matches'])
+    with col4:
+        st.metric("High Priority", match_stats['high_priority_matches'])
 
-st.success(f"✓ Found **{len(jobs)}** jobs from **{db.query(Company).filter(Company.id.in_([j.company_id for j in jobs])).distinct().count()}** companies")
+    st.markdown("---")
 
-# Sidebar filters
-st.sidebar.header("🔍 Filters")
+    # Sidebar filters
+    st.sidebar.header("🔍 Filters")
 
-# Company filter
-companies = sorted(set(job.company.name for job in jobs))
-selected_companies = st.sidebar.multiselect(
-    "Companies",
-    options=companies,
-    default=[]
-)
+    # Match score filter
+    min_score = st.sidebar.slider(
+        "Minimum Match Score",
+        min_value=0,
+        max_value=100,
+        value=int(settings.min_match_score),
+        step=5,
+        help=f"Filter jobs by minimum match score (default: {settings.min_match_score})"
+    )
 
-# Remote policy filter
-remote_options = ["remote", "hybrid", "onsite", "unknown"]
-selected_remote = st.sidebar.multiselect(
-    "Remote Policy",
-    options=remote_options,
-    default=[]
-)
+    # Company filter
+    company_filter = st.sidebar.text_input(
+        "Company Name",
+        placeholder="Enter company name...",
+        help="Filter by company name (partial match)"
+    )
 
-# Tech stack filter
-all_tech = set()
-for job in jobs:
-    if job.tech_stack:
-        all_tech.update(job.tech_stack)
-tech_options = sorted(all_tech)
-selected_tech = st.sidebar.multiselect(
-    "Tech Stack",
-    options=tech_options,
-    default=[]
-)
+    # Limit results
+    limit = st.sidebar.number_input(
+        "Max Results",
+        min_value=10,
+        max_value=200,
+        value=50,
+        step=10,
+        help="Maximum number of jobs to display"
+    )
 
-# Location filter
-locations = sorted(set(job.location for job in jobs if job.location))
-selected_locations = st.sidebar.multiselect(
-    "Location",
-    options=locations,
-    default=[]
-)
+    # Action buttons in sidebar
+    st.sidebar.markdown("---")
+    st.sidebar.subheader("⚡ Actions")
 
-# Apply filters
-filtered_jobs = jobs
+    if st.sidebar.button("🎯 Match Unmatched Jobs", use_container_width=True):
+        with st.spinner("Matching unmatched jobs..."):
+            matched_count = matching_service.match_unmatched_jobs(limit=100)
+            if matched_count > 0:
+                st.sidebar.success(f"✓ Matched {matched_count} new jobs!")
+                st.rerun()
+            else:
+                st.sidebar.info("No new jobs matched above threshold")
 
-if selected_companies:
-    filtered_jobs = [j for j in filtered_jobs if j.company.name in selected_companies]
+    if st.sidebar.button("🔄 Refresh", use_container_width=True):
+        st.rerun()
 
-if selected_remote:
-    filtered_jobs = [j for j in filtered_jobs if j.remote_policy in selected_remote]
+    # Get matched jobs
+    if match_stats['total_matches'] == 0:
+        st.info("ℹ️ No matched jobs yet. Use the '🎯 Match Unmatched Jobs' button in the sidebar to start matching jobs against your profile.")
+        st.markdown("""
+        ### Getting Started
 
-if selected_tech:
-    filtered_jobs = [j for j in filtered_jobs if j.tech_stack and any(tech in j.tech_stack for tech in selected_tech)]
+        1. Click **'🎯 Match Unmatched Jobs'** in the sidebar
+        2. The system will analyze up to 100 jobs and score them against your profile
+        3. Jobs with scores above your threshold will appear here
 
-if selected_locations:
-    filtered_jobs = [j for j in filtered_jobs if j.location in selected_locations]
+        **Current threshold:** {threshold} (configured in settings)
+        """.format(threshold=settings.min_match_score))
+        st.stop()
 
-st.markdown(f"**Showing {len(filtered_jobs)} jobs** (filtered from {len(jobs)})")
+    # Fetch matched jobs
+    results = job_service.get_matched_jobs(
+        min_score=min_score,
+        company_name=company_filter if company_filter else None,
+        limit=limit
+    )
 
-# Convert to DataFrame for display
-if filtered_jobs:
+    if not results:
+        st.warning(f"No jobs found with score ≥ {min_score}" + (f" for company '{company_filter}'" if company_filter else ""))
+        st.stop()
+
+    st.success(f"✓ Found **{len(results)}** matching jobs")
+
+    # Convert to DataFrame for display
     df_data = []
-    for job in filtered_jobs:
-        # Get latest match score if available
-        match_score = 0
-        if job.match_scores:
-            latest_score = sorted(job.match_scores, key=lambda x: x.created_at, reverse=True)[0]
-            match_score = latest_score.score
-
+    for job, match, company in results:
         # Handle tech_stack which might be a list or dict
         tech_stack_display = "N/A"
         if job.tech_stack:
             if isinstance(job.tech_stack, list):
                 tech_stack_display = ", ".join(job.tech_stack[:5])
             elif isinstance(job.tech_stack, dict):
-                # If it's a dict, get the values or keys
                 tech_list = list(job.tech_stack.keys()) if job.tech_stack else []
                 tech_stack_display = ", ".join(tech_list[:5]) if tech_list else "N/A"
 
         df_data.append({
-            "Company": job.company.name,
+            "Score": match.score,
+            "Company": company.name,
             "Title": job.title,
             "Location": job.location or "N/A",
-            "Remote": job.remote_policy,
+            "Remote": job.remote_policy or "unknown",
             "Tech Stack": tech_stack_display,
-            "Score": match_score,
             "Posted": job.first_seen_at.strftime("%Y-%m-%d") if job.first_seen_at else "Unknown",
-            "URL": job.url
+            "URL": job.url,
+            "ID": job.id
         })
 
     df = pd.DataFrame(df_data)
@@ -117,86 +138,150 @@ if filtered_jobs:
 
     # Display with color-coded scores
     def color_score(val):
-        if val >= 80:
+        if val >= settings.high_priority_threshold:
             return 'background-color: #90EE90'  # Light green
-        elif val >= 60:
+        elif val >= settings.min_match_score:
             return 'background-color: #FFD700'  # Gold
-        elif val >= 40:
+        elif val >= 50:
             return 'background-color: #FFA500'  # Orange
         else:
             return 'background-color: #FFB6C1'  # Light red
 
-    # Display table
-    st.dataframe(
-        df.style.applymap(color_score, subset=['Score']),
+    # Display table with selection
+    event = st.dataframe(
+        df.drop(columns=['URL', 'ID']).style.applymap(color_score, subset=['Score']),
         use_container_width=True,
-        height=600
+        height=600,
+        on_select="rerun",
+        selection_mode="single-row"
     )
 
-    # Job details expander
+    # Export functionality
+    st.markdown("---")
+    col1, col2, col3 = st.columns([1, 1, 3])
+
+    with col1:
+        if st.button("📥 Export to CSV", use_container_width=True):
+            csv = df.drop(columns=['ID']).to_csv(index=False)
+            st.download_button(
+                label="Download CSV",
+                data=csv,
+                file_name=f"jobs_export_{pd.Timestamp.now().strftime('%Y%m%d_%H%M%S')}.csv",
+                mime="text/csv"
+            )
+
+    with col2:
+        if st.button("📊 Show Stats", use_container_width=True):
+            with st.expander("📈 Detailed Statistics", expanded=True):
+                st.write("**Score Distribution:**")
+                score_ranges = {
+                    f"Excellent (≥{settings.high_priority_threshold})": len(df[df['Score'] >= settings.high_priority_threshold]),
+                    f"Good ({settings.min_match_score}-{settings.high_priority_threshold-1})": len(df[(df['Score'] >= settings.min_match_score) & (df['Score'] < settings.high_priority_threshold)]),
+                    f"Fair (50-{settings.min_match_score-1})": len(df[(df['Score'] >= 50) & (df['Score'] < settings.min_match_score)]),
+                    "Low (<50)": len(df[df['Score'] < 50])
+                }
+                for range_name, count in score_ranges.items():
+                    st.write(f"- {range_name}: {count} jobs")
+
+                st.write("\n**Top Companies:**")
+                top_companies = df['Company'].value_counts().head(10)
+                for company, count in top_companies.items():
+                    st.write(f"- {company}: {count} jobs")
+
+                st.write("\n**Remote Policy:**")
+                remote_counts = df['Remote'].value_counts()
+                for policy, count in remote_counts.items():
+                    st.write(f"- {policy}: {count} jobs")
+
+    # Job details based on row selection
     st.markdown("---")
     st.subheader("📄 Job Details")
 
-    selected_job_title = st.selectbox(
-        "Select a job to view details:",
-        options=[f"{j['Company']} - {j['Title']}" for j in df_data],
-        index=0
-    )
+    # Get selected row from event
+    selected_rows = event.selection.rows if hasattr(event, 'selection') else []
 
-    if selected_job_title:
-        # Find the job
-        company_name, title = selected_job_title.split(" - ", 1)
-        selected_job = next((j for j in filtered_jobs if j.company.name == company_name and j.title == title), None)
+    if len(selected_rows) > 0:
+        selected_index = selected_rows[0]
+        selected_job_data = df_data[selected_index]
+
+        # Find the actual job object
+        selected_job = None
+        for job, match, company in results:
+            if job.id == selected_job_data['ID']:
+                selected_job = job
+                selected_match = match
+                selected_company = company
+                break
 
         if selected_job:
             col1, col2 = st.columns([2, 1])
 
             with col1:
                 st.markdown(f"### {selected_job.title}")
-                st.markdown(f"**Company:** {selected_job.company.name}")
+                st.markdown(f"**Company:** {selected_company.name}")
                 st.markdown(f"**Location:** {selected_job.location or 'Not specified'}")
-                st.markdown(f"**Remote Policy:** {selected_job.remote_policy}")
+                st.markdown(f"**Remote Policy:** {selected_job.remote_policy or 'unknown'}")
 
                 if selected_job.description:
                     st.markdown("**Description:**")
-                    st.write(selected_job.description)
+                    st.write(selected_job.description[:500] + "..." if len(selected_job.description) > 500 else selected_job.description)
 
                 if selected_job.tech_stack:
                     st.markdown("**Tech Stack:**")
-                    st.write(", ".join(selected_job.tech_stack))
+                    if isinstance(selected_job.tech_stack, list):
+                        st.write(", ".join(selected_job.tech_stack))
+                    elif isinstance(selected_job.tech_stack, dict):
+                        tech_list = list(selected_job.tech_stack.keys())
+                        st.write(", ".join(tech_list))
+
+                if selected_match.reasons:
+                    st.markdown("**Match Reasons:**")
+                    if isinstance(selected_match.reasons, list):
+                        for reason in selected_match.reasons:
+                            st.write(f"- {reason}")
+                    elif isinstance(selected_match.reasons, dict):
+                        for key, value in selected_match.reasons.items():
+                            st.write(f"- **{key}**: {value}")
+                    else:
+                        st.write(selected_match.reasons)
+
+                if selected_match.missing_skills:
+                    st.markdown("**Missing Skills:**")
+                    if isinstance(selected_match.missing_skills, list):
+                        st.write(", ".join(selected_match.missing_skills))
+                    else:
+                        st.write(selected_match.missing_skills)
 
             with col2:
-                # Get match score
-                job_match_score = 0
-                if selected_job.match_scores:
-                    latest_score = sorted(selected_job.match_scores, key=lambda x: x.created_at, reverse=True)[0]
-                    job_match_score = latest_score.score
-
-                st.metric("Match Score", f"{job_match_score}%")
+                st.metric("Match Score", f"{selected_match.score:.0f}/100")
                 st.markdown(f"**Posted:** {selected_job.first_seen_at.strftime('%Y-%m-%d') if selected_job.first_seen_at else 'Unknown'}")
                 st.markdown(f"**Scraped:** {selected_job.last_seen_at.strftime('%Y-%m-%d') if selected_job.last_seen_at else 'Unknown'}")
+
+                # Show scraper info
+                if selected_job.source:
+                    scraper_emoji = {
+                        "greenhouse": "🌱",
+                        "lever": "⚙️",
+                        "workable": "💼",
+                        "bamboohr": "🎋"
+                    }.get(selected_job.source.lower(), "🔧")
+                    st.markdown(f"**Scraper:** {scraper_emoji} {selected_job.source.title()}")
+
+                if selected_job.salary_min or selected_job.salary_max:
+                    salary_str = ""
+                    if selected_job.salary_min:
+                        salary_str += f"{selected_job.currency or '$'}{selected_job.salary_min:,.0f}"
+                    if selected_job.salary_max:
+                        salary_str += f" - {selected_job.currency or '$'}{selected_job.salary_max:,.0f}"
+                    st.markdown(f"**Salary:** {salary_str}")
+
                 st.link_button("🔗 View Job", selected_job.url, use_container_width=True)
 
-                if job_match_score >= 70:
-                    st.success("✓ Good match!")
-                elif job_match_score >= 50:
-                    st.warning("~ Average match")
-                elif job_match_score > 0:
-                    st.error("✗ Low match")
-
-else:
-    st.warning("No jobs match your filters. Try adjusting the filters in the sidebar.")
-
-# Export functionality
-if filtered_jobs:
-    st.markdown("---")
-    col1, col2 = st.columns([1, 4])
-    with col1:
-        if st.button("📥 Export to CSV", use_container_width=True):
-            csv = df.to_csv(index=False)
-            st.download_button(
-                label="Download CSV",
-                data=csv,
-                file_name="jobs_export.csv",
-                mime="text/csv"
-            )
+                if selected_match.score >= settings.high_priority_threshold:
+                    st.success("✓ Excellent match!")
+                elif selected_match.score >= settings.min_match_score:
+                    st.info("~ Good match")
+                else:
+                    st.warning("✗ Average match")
+    else:
+        st.info("👆 Click on a row in the table above to see job details")
