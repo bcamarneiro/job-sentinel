@@ -40,13 +40,23 @@ htmlcov/
 *.log
 logs/
 data/*.log
+*_output.txt
+*_log.txt
+llm_scraping_output.txt
+scraping_log.txt
+scraping_async_log.txt
 
 # OS
 .DS_Store
 Thumbs.db
+
+# Streamlit
+.streamlit/
 
 # Project specific
 data/
 !data/.gitkeep
 scraped_data/
 cache/
+profile.json
+data/profile.json
