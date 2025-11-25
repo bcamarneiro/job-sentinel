@@ -25,9 +25,16 @@ class Settings(BaseSettings):
     ollama_model_parser: str = Field(default="llama3.2:3b")
 
     # API Keys
+    anthropic_api_key: Optional[str] = Field(default=None, alias="ANTHROPIC_API_KEY")
     linkedin_api_key: Optional[str] = None
     notion_token: Optional[str] = None
     todoist_api_token: Optional[str] = None
+
+    # Notifications
+    telegram_bot_token: Optional[str] = None
+    telegram_chat_id: Optional[str] = None
+    notify_min_score: int = Field(default=85)  # Only notify for high scores
+    notify_progress: bool = Field(default=False)  # Send progress updates during commands
 
     # Scraping
     scrape_delay_seconds: int = Field(default=2)
@@ -37,6 +44,10 @@ class Settings(BaseSettings):
     # Matching
     min_match_score: int = Field(default=70)
     high_priority_threshold: int = Field(default=85)
+
+    # Feature Flags (Phase 2)
+    use_llm_parsing: bool = Field(default=False)
+    use_llm_matching: bool = Field(default=False)
 
     # Scheduling
     morning_routine_hour: int = Field(default=6)

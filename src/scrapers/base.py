@@ -5,10 +5,40 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Optional
+from urllib.parse import urlparse
 
 import httpx
 
 from src.config import settings
+
+
+@dataclass
+class CompanyData:
+    """Company data extracted from job aggregators."""
+
+    # Required fields
+    name: str
+    source: str  # Which aggregator it was found on
+
+    # Optional fields
+    domain: Optional[str] = None
+    careers_url: Optional[str] = None
+
+    # Metadata
+    discovered_at: datetime = field(default_factory=datetime.utcnow)
+    job_count: int = 0  # Number of jobs found for this company
+
+    def extract_domain_from_url(self, url: str) -> Optional[str]:
+        """Extract domain from a URL."""
+        try:
+            parsed = urlparse(url)
+            domain = parsed.netloc or parsed.path
+            # Remove www. prefix
+            if domain.startswith("www."):
+                domain = domain[4:]
+            return domain
+        except Exception:
+            return None
 
 
 @dataclass
@@ -107,6 +137,17 @@ class BaseScraper(ABC):
             List of JobData objects
         """
         pass
+
+    def extract_companies(self) -> list[CompanyData]:
+        """Extract unique companies from job listings.
+
+        This method is optional and only implemented by aggregator scrapers.
+        It extracts company information from job board listings for discovery.
+
+        Returns:
+            List of CompanyData objects
+        """
+        return []
 
     def _rate_limit(self) -> None:
         """Apply rate limiting between requests."""

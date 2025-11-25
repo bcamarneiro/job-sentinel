@@ -115,6 +115,7 @@ TELEGRAM_CHAT_ID=your_chat_id          # Optional
 ## How Matching Works
 
 Jobs are scored 0-100 based on:
+
 - **Skills match** (40%): Your skills vs job requirements
 - **Tech stack** (30%): Preferred technologies
 - **Remote policy** (15%): Remote/hybrid/onsite preference
@@ -122,6 +123,7 @@ Jobs are scored 0-100 based on:
 - **Experience** (5%): Seniority level
 
 **Score ranges**:
+
 - 80-100: Excellent match
 - 60-79: Good match
 - 40-59: Fair match
@@ -146,17 +148,38 @@ Jobs are scored 0-100 based on:
 ## What's Next
 
 Current phase: **Phase 1 MVP** ✅
+
 - ✅ Scraping from ATS platforms
 - ✅ Keyword-based matching
 - ✅ Web GUI
 - ✅ CSV export
 
 Future phases:
+
 - Phase 2: AI-powered job parsing (LangGraph agents)
 - Phase 3: Automated scheduling + integrations
-- Phase 4: Enhanced dashboard
 
 See [PROJECT_PLAN.md](PROJECT_PLAN.md) for details.
+
+### Phase 2 Progress
+
+This project is currently in **Phase 2** development - Intelligence Layer:
+
+**Completed**:
+
+- ✅ LangGraph multi-agent architecture
+- ✅ Parser Agent (AI-powered job parsing)
+- ✅ Matcher Agent (semantic job matching)
+- ✅ Company Intelligence Agent (web scraping + analysis)
+- ✅ Coordinator Agent (workflow orchestration)
+- ✅ Discovery & Finder agents
+
+**In Progress**:
+
+- 🚧 CLI integration of agents
+- 🚧 Testing and benchmarking AI vs keyword matching
+
+See [PROJECT_PLAN.md](PROJECT_PLAN.md) for full roadmap.
 
 ## License
 

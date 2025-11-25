@@ -323,239 +323,9 @@ integrations:
 
 ---
 
-## Phase 4: Chat Interface 💬 **PLANNED**
-
-**Status**: Not Started
-
-### Goals
-
-Build a conversational interface via Telegram or Slack for managing job search on-the-go.
-
-### Why Chat Instead of Web?
-
-- **Simpler**: No frontend to build/maintain
-- **Mobile-first**: Already optimized for phones
-- **Notifications**: Push notifications built-in
-- **Quick interactions**: Ask questions, get instant responses
-- **Lower friction**: No login, just message the bot
-
-### Features to Add
-
-1. **Telegram Bot** (Primary)
-   - `/start` - Initialize and get help
-   - `/jobs` - List top matches
-   - `/job <id>` - Get job details
-   - `/scrape <company>` - Trigger scrape
-   - `/profile` - View/edit profile
-   - `/stats` - Get statistics
-   - `/export` - Get CSV via file upload
-   - Inline buttons for actions (Apply, Skip, Save)
-
-2. **Slack Bot** (Alternative)
-   - Slash commands for all operations
-   - Interactive messages with buttons
-   - Thread replies for detailed info
-   - Channel notifications for new matches
-   - DM for personal preferences
-
-3. **Conversational Features**
-   - Natural language queries: "Show me React jobs in Portugal"
-   - Quick filters: "Only remote jobs over 80k"
-   - Job comparisons: "Compare job 5 and job 8"
-   - Company research: "Tell me about GitLab"
-
-4. **Notifications**
-   - Daily digest of new matches
-   - Instant alerts for 85+ scores
-   - Job closing reminders
-   - Application deadline alerts
-
-### Technical Stack (Additional)
-
-```txt
-# Option 1: Telegram
-python-telegram-bot>=20.0  # Telegram bot library
-
-# Option 2: Slack
-slack-sdk>=3.23.0          # Slack bot library
-slack-bolt>=1.18.0         # Slack app framework
-
-# Both can coexist!
-```
-
-### Architecture
-
-```
-Telegram/Slack App
-    ↓ Webhook/Polling
-Bot Handler (FastAPI)
-    ↓
-Business Logic Layer
-    ↓
-SQLAlchemy + SQLite
-    ↓
-LangGraph Agents (Phase 2)
-```
-
-### Implementation Steps
-
-#### Telegram Bot
-
-1. **Setup**
-   ```bash
-   # Create bot via @BotFather on Telegram
-   # Get API token
-   pip install python-telegram-bot
-   ```
-
-2. **Core Commands**
-   - `/start` - Welcome + quick setup
-   - `/jobs` - List matches (with pagination)
-   - `/job <id>` - Detailed view with inline buttons
-   - `/scrape <company> <board_id>` - Trigger scrape
-
-3. **Interactive Elements**
-   - Inline keyboards for actions
-   - Callback queries for button clicks
-   - Conversation handlers for multi-step flows
-   - File uploads for CSV export
-
-4. **Advanced Features**
-   - Natural language processing (simple)
-   - Saved searches/filters
-   - Job sharing
-   - Voice commands (future)
-
-#### Slack Bot
-
-1. **Setup**
-   ```bash
-   # Create app on api.slack.com
-   # Configure OAuth & permissions
-   pip install slack-sdk slack-bolt
-   ```
-
-2. **Slash Commands**
-   - `/jobs` - List matches
-   - `/job <id>` - Details
-   - `/scrape <company>` - Trigger scrape
-   - `/profile` - Edit profile
-
-3. **Interactive Messages**
-   - Block Kit UI components
-   - Action buttons (Apply, Skip, Save)
-   - Modal dialogs for forms
-   - Thread replies for context
-
-4. **Channel Integration**
-   - Post new high matches to channel
-   - Team collaboration features
-   - Shared job lists
-
-### Example Interactions
-
-**Telegram:**
-```
-You: /jobs
-Bot: 🎯 Top 5 Matches (85+)
-
-     [1] Senior Frontend - GitLab (92) 💰
-     [2] Staff Engineer - Stripe (88)
-     [3] Frontend Lead - Coinbase (86)
-
-     ⬅️ Prev | Next ➡️
-
-You: /job 1
-Bot: 🎯 Senior Frontend Engineer
-     📍 Remote (EU) | 💰 €80k-120k
-     🏢 GitLab | ⭐ 92/100
-
-     Match Reasons:
-     ✅ React, TypeScript, Node.js
-     ✅ Remote-first company
-     ✅ Senior level aligned
-
-     🔗 Apply Now  📋 Save  ⏭️ Skip
-```
-
-**Natural Language:**
-```
-You: Show me remote React jobs over 85
-Bot: Found 3 matches:
-     1. GitLab - Senior Frontend (92)
-     2. Stripe - Staff Engineer (88)
-     3. Coinbase - Frontend Lead (86)
-
-You: Tell me more about GitLab
-Bot: 🏢 GitLab
-
-     • Tech Stack: Ruby, Go, Vue.js, PostgreSQL
-     • Remote: 100% remote, worldwide
-     • Size: ~2,000 employees
-     • Stage: Public company (GTLB)
-
-     Recent engineering blog posts:
-     - "Building for Scale"
-     - "Remote Work Culture"
-```
-
-### Bot Configuration
-
-```yaml
-# config/bot.yaml
-telegram:
-  enabled: true
-  token: ${TELEGRAM_BOT_TOKEN}
-  daily_digest_time: "08:00"
-  instant_alerts_min_score: 85
-
-slack:
-  enabled: false
-  token: ${SLACK_BOT_TOKEN}
-  channel: "#job-alerts"
-
-notifications:
-  new_matches: true
-  job_closed: true
-  application_deadlines: true
-```
-
-### Deployment
-
-**Simple:**
-```bash
-# Run bot alongside service
-python -m src.bot.telegram &
-python -m src.service &
-```
-
-**Production:**
-```bash
-# systemd service
-sudo systemctl start job-sentinel-bot
-sudo systemctl start job-sentinel-service
-```
-
-**Docker:**
-```yaml
-# docker-compose.yml
-services:
-  bot:
-    build: .
-    command: python -m src.bot.telegram
-    environment:
-      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN}
-
-  service:
-    build: .
-    command: python -m src.service
-```
-
----
-
 ## Future Enhancements 💡
 
-Ideas for beyond Phase 4:
+Ideas for future development:
 
 ### Job Board Support
 - LinkedIn scraper
@@ -604,14 +374,6 @@ Ideas for beyond Phase 4:
 3. Scheduling is opt-in
 4. Integrations are opt-in
 5. CLI for manual overrides
-
-### From Phase 3 → Phase 4
-
-1. Bot runs alongside CLI/service
-2. Shared business logic
-3. Bot is mobile-first interface
-4. CLI remains for advanced users
-5. Both interfaces coexist
 
 ---
 
@@ -668,12 +430,6 @@ fix/*         # Bug fixes
 - Notion database always in sync
 - 99% uptime for service
 
-### Phase 4 (Target)
-- Bot responds to commands instantly
-- Natural language understanding working
-- Daily digests delivered reliably
-- Support for 10+ users (personal use + friends)
-
 ---
 
 ## Timeline Estimates
@@ -698,16 +454,7 @@ fix/*         # Bug fixes
 - Service deployment: 2 days
 - Testing: 1 week
 
-### Phase 4: Chat Interface
-- **Estimated**: 1-2 weeks
-- Telegram bot setup: 2 days
-- Core commands: 3 days
-- Interactive elements: 2 days
-- Notifications: 2 days
-- Testing: 2 days
-- Optional Slack bot: +3 days
-
-**Total**: 6-9 weeks for Phases 2-4
+**Total**: 5-7 weeks for Phases 2-3
 
 ---
 
@@ -718,8 +465,6 @@ fix/*         # Bug fixes
 - [LangChain Docs](https://python.langchain.com/)
 - [LangGraph Guide](https://langchain-ai.github.io/langgraph/)
 - [Ollama Models](https://ollama.ai/library)
-- [python-telegram-bot](https://docs.python-telegram-bot.org/)
-- [Slack Bolt Python](https://slack.dev/bolt-python/)
 
 ### Inspiration
 - [job-scraper projects on GitHub](https://github.com/topics/job-scraper)
@@ -746,12 +491,6 @@ fix/*         # Bug fixes
 - [ ] Run as systemd service vs Docker container?
 - [ ] Backup strategy for SQLite database?
 
-### Phase 4 Decisions Needed
-- [ ] Telegram vs Slack vs both?
-- [ ] Webhook vs polling for bot?
-- [ ] How to handle multi-user auth/isolation?
-- [ ] Natural language parsing approach (simple regex vs LLM)?
-
 ---
 
 ## Contributing
@@ -765,6 +504,6 @@ This is a personal project, but contributions are welcome:
 
 ---
 
-**Version**: 0.1.0 (Phase 1 Complete)
-**Last Updated**: November 24, 2025
-**Status**: Phase 1 ✅ | Phase 2-4 🔮 Planned
+**Version**: 0.2.0 (Phase 2 In Progress)
+**Last Updated**: November 25, 2025
+**Status**: Phase 1 ✅ | Phase 2 🚧 | Phase 3 🔮
