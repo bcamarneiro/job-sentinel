@@ -63,6 +63,48 @@ python -m src.cli export --output jobs.csv
 
 ---
 
+## 📁 Project Structure
+
+```plaintext
+job-sentinel/
+├── app.py                      # Streamlit GUI entry point
+├── pages/                      # Streamlit multi-page app
+│   ├── 1_📋_Jobs.py           # Browse and filter jobs
+│   ├── 2_🏢_Companies.py      # Manage company URLs
+│   ├── 3_⚙️_Scraping.py       # Monitor scraping progress
+│   └── 4_👤_Profile.py        # Configure user profile
+├── src/
+│   ├── cli/                   # Command-line interface
+│   ├── database/              # SQLAlchemy models & migrations
+│   ├── scrapers/              # Job scraping implementations
+│   │   ├── greenhouse.py      # Greenhouse ATS scraper
+│   │   ├── lever.py           # Lever ATS scraper
+│   │   ├── workable.py        # Workable ATS scraper
+│   │   └── llm_playwright.py  # LLM-powered generic scraper
+│   ├── matchers/              # Job matching algorithms
+│   ├── agents/                # LangGraph agent workflows
+│   └── notifications/         # Todoist/notification integrations
+├── scripts/                   # Utility scripts
+│   ├── init_profile.py        # Initialize user profile
+│   ├── scrape_all_companies.py       # Batch scraping (sync)
+│   ├── scrape_all_companies_async.py # Batch scraping (async)
+│   └── scrape_all_companies_llm.py   # LLM-based batch scraping
+├── tests/                     # Test suites
+│   ├── agents/               # Agent tests
+│   └── scrapers/             # Scraper tests
+├── config/
+│   └── profile.yaml          # User preferences template
+├── data/                     # Runtime data (gitignored)
+│   ├── jobs.db              # SQLite database
+│   └── profile.json         # Streamlit user profile
+├── docs/                    # Additional documentation
+└── GUI_README.md           # Streamlit GUI guide
+```
+
+See [GUI_README.md](GUI_README.md) for details on the Streamlit interface.
+
+---
+
 ## 🐍 Python for JavaScript/TypeScript Developers
 
 Coming from npm/TypeScript/React? This section explains Python concepts using JavaScript comparisons.
@@ -472,6 +514,46 @@ python -m src.cli --help
 python -m src.cli scrape --help
 python -m src.cli match --help
 ```
+
+---
+
+## 🔔 Telegram Notifications
+
+Get instant alerts on your phone when high-scoring job matches are found!
+
+### Quick Setup
+
+```bash
+# 1. Create bot via @BotFather on Telegram
+# 2. Get your chat ID from @userinfobot
+# 3. Add to .env file:
+TELEGRAM_BOT_TOKEN=your_bot_token_here
+TELEGRAM_CHAT_ID=your_chat_id_here
+NOTIFY_MIN_SCORE=85  # Optional, defaults to 85
+
+# 4. Test configuration
+python -m src.cli notify
+```
+
+### When Notifications Are Sent
+
+Notifications are automatically sent when:
+
+- Running `discover` command and finding matches ≥ 85 (configurable)
+- Running `match` command and finding matches ≥ 85 (configurable)
+
+### What's Included
+
+Each notification shows:
+
+- 🔥 Job title and company
+- 📊 Match score breakdown
+- 💰 Salary information
+- 📍 Location and remote policy
+- 💭 AI reasoning for the match
+- 🔗 Direct link to apply
+
+**For detailed setup instructions**, see [docs/TELEGRAM_SETUP.md](docs/TELEGRAM_SETUP.md)
 
 ---
 
