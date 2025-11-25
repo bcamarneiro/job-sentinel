@@ -170,27 +170,3 @@ class GreenhouseScraper(BaseScraper):
                     nice_to_have += line + "\n"
 
         return description.strip(), requirements.strip(), nice_to_have.strip()
-
-    def _detect_remote_policy(self, title: str, location: Optional[str], content: str) -> str:
-        """Detect remote work policy from job data.
-
-        Args:
-            title: Job title
-            location: Job location
-            content: Job description
-
-        Returns:
-            Remote policy string: 'remote', 'hybrid', 'onsite', or 'unknown'
-        """
-        text = f"{title} {location or ''} {content}".lower()
-
-        if any(keyword in text for keyword in ["fully remote", "100% remote", "remote-first"]):
-            return "remote"
-        elif any(keyword in text for keyword in ["hybrid", "flexible"]):
-            return "hybrid"
-        elif any(keyword in text for keyword in ["remote", "work from home", "wfh"]):
-            return "remote"
-        elif any(keyword in text for keyword in ["on-site", "onsite", "in-office"]):
-            return "onsite"
-
-        return "unknown"

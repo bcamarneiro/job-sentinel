@@ -343,13 +343,6 @@ def discover(
             if scrape:
                 console.print(f"[green]✓ Scraped {scrape_count} new jobs[/green]")
 
-                # Send scraping progress update
-                if notifier and scrape_count > 0:
-                    await notifier.send_status_update(
-                        f"✅ Scraped {scrape_count} new jobs from {len(enriched)} companies",
-                        emoji="📥"
-                    )
-
             # Step 4: Match jobs if requested
             if match_jobs and scrape_count > 0:
                 console.print("\n[cyan]Step 4: Matching jobs...[/cyan]")

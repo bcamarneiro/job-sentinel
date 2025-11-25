@@ -27,14 +27,6 @@ class Settings(BaseSettings):
     # API Keys
     anthropic_api_key: Optional[str] = Field(default=None, alias="ANTHROPIC_API_KEY")
     linkedin_api_key: Optional[str] = None
-    notion_token: Optional[str] = None
-    todoist_api_token: Optional[str] = None
-
-    # Notifications
-    telegram_bot_token: Optional[str] = None
-    telegram_chat_id: Optional[str] = None
-    notify_min_score: int = Field(default=85)  # Only notify for high scores
-    notify_progress: bool = Field(default=False)  # Send progress updates during commands
 
     # Scraping
     scrape_delay_seconds: int = Field(default=2)
