@@ -151,13 +151,13 @@ class BaseScraper(ABC):
         """
         text = f"{title} {location or ''} {content}".lower()
 
-        if any(keyword in text for keyword in ["fully remote", "100% remote", "remote-first"]):
+        if any(keyword in text for keyword in ["fully remote", "100% remote", "remote-first", "remote only"]):
             return "remote"
         elif any(keyword in text for keyword in ["hybrid", "flexible"]):
             return "hybrid"
-        elif any(keyword in text for keyword in ["remote", "work from home", "wfh"]):
+        elif any(keyword in text for keyword in ["remote", "work from home", "wfh", "work from anywhere"]):
             return "remote"
-        elif any(keyword in text for keyword in ["on-site", "onsite", "in-office"]):
+        elif any(keyword in text for keyword in ["on-site", "onsite", "in-office", "in office"]):
             return "onsite"
 
         return "unknown"

@@ -210,7 +210,7 @@ class GenericPlaywrightScraper(BaseScraper):
                 description=description,
                 location=location,
                 remote_policy=remote_policy,
-                tech_stack=[],  # Will be extracted by parser agent in Phase 2
+                tech_stack=[],  # Extracted by parser agent if LLM parsing is enabled
             )
 
         except Exception as e:
@@ -305,32 +305,6 @@ class GenericPlaywrightScraper(BaseScraper):
                 return True
 
         return False
-
-    def _detect_remote_policy(
-        self, title: str, location: Optional[str], content: str
-    ) -> str:
-        """Detect remote work policy from job data.
-
-        Args:
-            title: Job title
-            location: Job location
-            content: Job description
-
-        Returns:
-            Remote policy string: 'remote', 'hybrid', 'onsite', or 'unknown'
-        """
-        text = f"{title} {location or ''} {content}".lower()
-
-        if any(keyword in text for keyword in ["fully remote", "100% remote", "remote-first", "remote only"]):
-            return "remote"
-        elif any(keyword in text for keyword in ["hybrid", "flexible"]):
-            return "hybrid"
-        elif any(keyword in text for keyword in ["remote", "work from home", "wfh", "work from anywhere"]):
-            return "remote"
-        elif any(keyword in text for keyword in ["on-site", "onsite", "in-office", "in office"]):
-            return "onsite"
-
-        return "unknown"
 
     def _handle_pagination(self, page) -> str:
         """Handle pagination on the page to load all job listings.

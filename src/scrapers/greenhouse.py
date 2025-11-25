@@ -109,7 +109,7 @@ class GreenhouseScraper(BaseScraper):
                 nice_to_have=nice_to_have,
                 location=location,
                 remote_policy=remote_policy,
-                tech_stack=[],  # Will be extracted by parser agent in Phase 2
+                tech_stack=[],  # Extracted by parser agent if LLM parsing is enabled
             )
 
         except Exception as e:

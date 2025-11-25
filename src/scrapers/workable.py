@@ -149,7 +149,7 @@ class WorkableScraper(BaseScraper):
                 location=location,
                 employment_type=employment_type,
                 remote_policy=remote_policy,
-                tech_stack=[],  # Will be extracted by parser agent in Phase 2
+                tech_stack=[],  # Extracted by parser agent if LLM parsing is enabled
             )
 
         except Exception as e:
@@ -197,29 +197,3 @@ class WorkableScraper(BaseScraper):
             return "temporary"
 
         return employment_type
-
-    def _detect_remote_policy(
-        self, title: str, location: Optional[str], content: str
-    ) -> str:
-        """Detect remote work policy from job data.
-
-        Args:
-            title: Job title
-            location: Job location
-            content: Job description
-
-        Returns:
-            Remote policy string: 'remote', 'hybrid', 'onsite', or 'unknown'
-        """
-        text = f"{title} {location or ''} {content}".lower()
-
-        if any(keyword in text for keyword in ["fully remote", "100% remote", "remote-first"]):
-            return "remote"
-        elif any(keyword in text for keyword in ["hybrid", "flexible"]):
-            return "hybrid"
-        elif any(keyword in text for keyword in ["remote", "work from home", "wfh"]):
-            return "remote"
-        elif any(keyword in text for keyword in ["on-site", "onsite", "in-office"]):
-            return "onsite"
-
-        return "unknown"
