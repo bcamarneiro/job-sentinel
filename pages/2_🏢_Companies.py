@@ -76,7 +76,8 @@ status_filter = st.sidebar.multiselect(
     default=[]
 )
 
-min_jobs = st.sidebar.slider("Minimum Jobs", 0, df["Jobs"].max() if not df.empty else 100, 0)
+max_jobs_value = df["Jobs"].max() if not df.empty and df["Jobs"].max() > 0 else 100
+min_jobs = st.sidebar.slider("Minimum Jobs", 0, max_jobs_value, 0)
 
 # Apply filters
 filtered_df = df.copy()
@@ -87,29 +88,55 @@ if min_jobs > 0:
 
 st.markdown(f"**Showing {len(filtered_df)} companies** (filtered from {len(df)})")
 
+# Initialize session state for selected company
+if 'selected_company_id' not in st.session_state:
+    st.session_state.selected_company_id = None
+
+# Reset index to ensure clean indexing after filtering
+filtered_df_reset = filtered_df.reset_index(drop=True)
+
 # Display company table with selection
+# Store the full dataframe for selection mapping, but display without ID/Website columns
+display_df = filtered_df_reset.drop(columns=['ID', 'Website'])
+
 event = st.dataframe(
-    filtered_df[["Status", "Company", "Scraper", "Jobs", "Last Scrape"]],
+    display_df,
     use_container_width=True,
     height=500,
     on_select="rerun",
     selection_mode="single-row"
 )
 
+# Handle selection
+selected_rows = event.selection.rows if hasattr(event, 'selection') else []
+
+if len(selected_rows) > 0:
+    selected_index = selected_rows[0]
+    # Get company ID from the filtered dataframe
+    company_id = filtered_df_reset.iloc[selected_index]['ID']
+    st.session_state.selected_company_id = company_id
+
 # Company details and editing
 st.markdown("---")
 st.subheader("🔧 Company Details & Editing")
 
-# Get selected row from event
-selected_rows = event.selection.rows if hasattr(event, 'selection') else []
-
+# Get selected company from session state
 selected_company = None
-if len(selected_rows) > 0:
-    selected_index = selected_rows[0]
-    selected_company_data = filtered_df.iloc[selected_index]
 
-    # Find the actual company object by ID
-    selected_company = db.query(Company).filter(Company.id == selected_company_data['ID']).first()
+if st.session_state.selected_company_id:
+    # Check if selected company is still in the filtered view
+    filtered_ids = filtered_df_reset['ID'].tolist()
+
+    if st.session_state.selected_company_id not in filtered_ids:
+        # Company is filtered out - clear selection
+        st.info(f"ℹ️ Selected company (ID {st.session_state.selected_company_id}) is now filtered out. Clear filters to see it again.")
+        st.session_state.selected_company_id = None
+    else:
+        # Find the company from the already-loaded companies list (like Jobs page does)
+        for company in companies:
+            if company.id == st.session_state.selected_company_id:
+                selected_company = company
+                break
 
 if selected_company:
 
