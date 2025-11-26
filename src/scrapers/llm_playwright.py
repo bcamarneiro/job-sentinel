@@ -22,17 +22,19 @@ logger = logging.getLogger(__name__)
 class LLMPlaywrightScraper(BaseScraper):
     """Scraper that uses local LLM to intelligently extract job postings from career pages."""
 
-    def __init__(self, model: str = "llama3.2:3b"):
+    def __init__(self, model: str = "llama3.2:3b", page_timeout: float = 15.0):
         """Initialize the LLM Playwright scraper.
 
         Args:
             model: Ollama model to use (default: llama3.2:3b - fast and accurate)
+            page_timeout: Page load timeout in seconds (default: 15.0)
         """
-        super().__init__()
+        super().__init__(timeout=page_timeout)
         self.playwright = None
         self.browser = None
         self.context = None
         self.model = model
+        self.page_timeout = int(page_timeout * 1000)  # Convert to milliseconds
 
         # Initialize Ollama client
         self.ollama_client = httpx.Client(
@@ -84,8 +86,8 @@ class LLMPlaywrightScraper(BaseScraper):
 
             page = self.context.new_page()
 
-            # Navigate to careers page
-            page.goto(careers_url, wait_until="networkidle", timeout=30000)
+            # Navigate to careers page with configurable timeout
+            page.goto(careers_url, wait_until="networkidle", timeout=self.page_timeout)
 
             # Try to wait for job listings to appear (for JavaScript-heavy pages)
             self._wait_for_job_content(page)

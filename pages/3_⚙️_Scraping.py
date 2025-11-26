@@ -1,268 +1,454 @@
-"""Scraping page - Run scraping jobs and monitor progress."""
+"""Scraping page - Run scraping jobs and monitor progress with enhanced logging."""
 
 import streamlit as st
-import subprocess
-import time
-from pathlib import Path
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
-from src.database import get_db
-from src.database.models import Company, JobPosting
+from src.database.session import get_session
+from src.services.company import CompanyService
+from src.services.job import JobService
+from src.services.scraper import ScraperService
+from src.services.scraping_job import ScrapingJob, ScrapingJobManager, JobStatus
+from src.database.models import Company
+from src.config import settings
+from src.utils.caching import should_skip_company_scrape, mark_company_scrape_success, mark_company_scrape_failure
 
 st.set_page_config(page_title="Scraping", page_icon="⚙️", layout="wide")
 
 st.title("⚙️ Job Scraping")
-st.markdown("Run LLM-powered scraping across all companies and monitor progress")
+st.markdown("Configure and run concurrent scraping jobs with detailed progress tracking")
 
-# Initialize session state for scraping
-if 'scraping_active' not in st.session_state:
-    st.session_state.scraping_active = False
-if 'scraping_log' not in st.session_state:
-    st.session_state.scraping_log = []
+# Initialize job manager in session state
+if "job_manager" not in st.session_state:
+    st.session_state.job_manager = ScrapingJobManager()
 
-# Get database session
-db = next(get_db())
+job_manager: ScrapingJobManager = st.session_state.job_manager
 
-# Company stats
-total_companies = db.query(Company).count()
-companies_with_urls = db.query(Company).filter(Company.website.isnot(None)).count()
-total_jobs = db.query(JobPosting).count()
+# Get database session and services
+with get_session() as db:
+    company_service = CompanyService(db)
+    job_service = JobService(db)
+    scraper_service = ScraperService(db)
 
-# Display stats
-col1, col2, col3, col4 = st.columns(4)
+    # Get stats
+    company_stats = company_service.get_company_stats()
+    job_stats = job_service.get_job_stats()
 
-with col1:
-    st.metric("Total Companies", total_companies)
-
-with col2:
-    st.metric("With URLs", companies_with_urls)
-
-with col3:
-    st.metric("Total Jobs", total_jobs)
-
-with col4:
-    success_rate = (total_jobs / companies_with_urls * 100) if companies_with_urls > 0 else 0
-    st.metric("Success Rate", f"{success_rate:.1f}%")
-
-st.markdown("---")
-
-# Scraping configuration
-st.subheader("🎯 Scraping Configuration")
-
-col1, col2 = st.columns(2)
-
-with col1:
-    scrape_mode = st.radio(
-        "Scraping Mode",
-        options=["All Companies", "Selected Companies", "Failed Only", "Single Company"],
-        index=0
-    )
-
-with col2:
-    model = st.selectbox(
-        "LLM Model",
-        options=["llama3.2:3b (Fast)", "qwen2.5-coder:14b (Accurate)", "llama3:latest"],
-        index=0
-    )
-
-# Additional options based on mode
-if scrape_mode == "Selected Companies":
-    companies = db.query(Company).filter(Company.website.isnot(None)).order_by(Company.name).all()
-    selected_companies = st.multiselect(
-        "Select companies to scrape:",
-        options=[c.name for c in companies],
-        default=[]
-    )
-elif scrape_mode == "Single Company":
-    companies = db.query(Company).filter(Company.website.isnot(None)).order_by(Company.name).all()
-    single_company = st.selectbox(
-        "Select company to scrape:",
-        options=[c.name for c in companies]
-    )
-elif scrape_mode == "Failed Only":
-    st.info("This will only scrape companies that failed in the previous run or have no jobs.")
-
-# Advanced options
-with st.expander("⚙️ Advanced Options"):
-    max_concurrent = st.slider("Max concurrent scrapers", 1, 5, 1)
-    retry_failed = st.checkbox("Retry failed companies", value=False)
-    save_logs = st.checkbox("Save detailed logs", value=True)
-
-st.markdown("---")
-
-# Scraping controls
-st.subheader("🚀 Scraping Controls")
-
-col1, col2, col3 = st.columns([2, 1, 1])
-
-with col1:
-    if not st.session_state.scraping_active:
-        if st.button("▶️ Start Scraping", use_container_width=True, type="primary"):
-            st.session_state.scraping_active = True
-            st.session_state.scraping_log = ["🚀 Starting scraping job..."]
-            st.rerun()
-    else:
-        if st.button("⏸️ Stop Scraping", use_container_width=True):
-            st.session_state.scraping_active = False
-            st.session_state.scraping_log.append("⏸️ Scraping stopped by user")
-            st.rerun()
-
-with col2:
-    if st.button("🔄 Refresh", use_container_width=True):
-        st.rerun()
-
-with col3:
-    if st.button("🗑️ Clear Logs", use_container_width=True):
-        st.session_state.scraping_log = []
-        st.rerun()
-
-# Progress tracking
-if st.session_state.scraping_active:
-    st.markdown("---")
-    st.subheader("📊 Scraping Progress")
-
-    # Progress bar
-    progress_bar = st.progress(0)
-    status_text = st.empty()
-
-    # Stats
+    # Display stats
     col1, col2, col3, col4 = st.columns(4)
-    processed_metric = col1.empty()
-    success_metric = col2.empty()
-    failed_metric = col3.empty()
-    jobs_metric = col4.empty()
 
-    # Log viewer
-    log_container = st.container()
+    with col1:
+        st.metric("Total Companies", company_stats['total_companies'])
 
-    # Simulate scraping (in real implementation, this would monitor the background process)
-    # For now, let's create a placeholder that checks the log file
-    log_file = Path("llm_scraping_output.txt")
+    with col2:
+        st.metric("Configured", company_stats['companies_with_board_info'],
+                 help="Companies with board configuration already detected")
 
-    if log_file.exists():
-        with st.expander("📄 Live Scraping Log", expanded=True):
-            log_area = st.empty()
+    with col3:
+        st.metric("Total Jobs", job_stats['total_jobs'])
 
-            # Read and display log
-            try:
-                with open(log_file, 'r') as f:
-                    log_content = f.read()
-                    # Get last 50 lines
-                    lines = log_content.split('\n')
-                    recent_lines = lines[-50:] if len(lines) > 50 else lines
-                    log_area.text('\n'.join(recent_lines))
-            except Exception as e:
-                st.error(f"Error reading log: {e}")
+    with col4:
+        active_jobs_count = len(job_manager.get_active_jobs())
+        st.metric("Active Scraping Jobs", active_jobs_count)
 
-            # Auto-refresh every 5 seconds
-            time.sleep(5)
-            st.rerun()
-    else:
-        st.info("Waiting for scraping to start...")
-
-        # Start the actual scraping process
-        if scrape_mode == "All Companies":
-            st.info("Starting batch scraping...")
-            # In a real implementation, you would start the background process here
-            # For example: subprocess.Popen(['python', 'scrape_all_companies_llm.py'])
-
-else:
-    # Show last scraping results if available
     st.markdown("---")
-    st.subheader("📈 Last Scraping Results")
 
-    log_dir = Path("data/logs")
-    if log_dir.exists():
-        log_files = sorted(log_dir.glob("llm_scraping_*.log"), reverse=True)
+    # Active Jobs Section
+    active_jobs = job_manager.get_active_jobs()
+    if active_jobs:
+        st.subheader("🔄 Active Scraping Jobs")
 
-        if log_files:
-            latest_log = log_files[0]
-            log_time = datetime.fromtimestamp(latest_log.stat().st_mtime)
+        for job in active_jobs:
+            with st.expander(f"📊 {job.name} - {job.status.value.upper()} ({job.get_progress_percentage():.0f}%) - {job.max_workers} workers", expanded=True):
+                # Job stats
+                col1, col2, col3, col4, col5, col6 = st.columns(6)
 
-            st.info(f"📅 Last scraping run: {log_time.strftime('%Y-%m-%d %H:%M:%S')}")
+                with col1:
+                    st.metric("Progress", f"{job.current_company_index}/{job.total_companies}")
 
-            # Parse final report from log
-            try:
-                with open(latest_log, 'r') as f:
-                    content = f.read()
+                with col2:
+                    st.metric("Completed", job.companies_completed)
 
-                    # Extract key metrics (this is a simplified parser)
-                    if "FINAL REPORT" in content:
-                        report_section = content.split("FINAL REPORT")[1]
+                with col3:
+                    st.metric("Skipped", job.companies_skipped, help="Companies skipped due to recent scraping")
 
-                        col1, col2, col3, col4 = st.columns(4)
+                with col4:
+                    st.metric("Failed", job.companies_failed)
 
-                        # Parse metrics (simplified)
-                        lines = report_section.split('\n')
-                        for line in lines:
-                            if "Successful:" in line:
-                                parts = line.split("Successful:")[1].strip()
-                                success_count = parts.split()[0]
-                                col1.metric("Successful", success_count)
-                            elif "Failed:" in line:
-                                parts = line.split("Failed:")[1].strip()
-                                failed_count = parts.split()[0]
-                                col2.metric("Failed", failed_count)
-                            elif "Total jobs found:" in line:
-                                parts = line.split("Total jobs found:")[1].strip()
-                                jobs_found = parts.split()[0]
-                                col3.metric("Jobs Found", jobs_found)
-                            elif "Total time:" in line:
-                                parts = line.split("Total time:")[1].strip()
-                                total_time = parts.split()[0]
-                                col4.metric("Duration", f"{total_time} min")
+                with col5:
+                    st.metric("Jobs Found", job.total_jobs_scraped)
 
-                        # Show log excerpt
-                        with st.expander("📄 View Full Log"):
-                            st.text(content[-3000:])  # Last 3000 chars
+                with col6:
+                    if st.button("🛑 Cancel", key=f"cancel_{job.job_id}"):
+                        job_manager.cancel_job(job.job_id)
+                        st.rerun()
 
-            except Exception as e:
-                st.error(f"Error parsing log: {e}")
+                # Progress bar
+                st.progress(job.get_progress_percentage() / 100)
+
+                # Per-worker logs
+                st.markdown("#### 👷 Worker Activity")
+
+                # Determine how many worker columns to show
+                # For 1-5 workers: show all in single row
+                # For 6-10 workers: show 5 per row (2 rows)
+                # For 11-20 workers: show 5 per row (up to 4 rows)
+                workers_to_show = min(job.max_workers, 20)
+                workers_per_row = min(5, workers_to_show)
+                num_rows = (workers_to_show + workers_per_row - 1) // workers_per_row
+
+                # Group all progress items by status
+                all_progress_items = list(job.progress.items())
+
+                # Create rows of worker columns
+                for row_idx in range(num_rows):
+                    start_worker = row_idx * workers_per_row
+                    end_worker = min(start_worker + workers_per_row, workers_to_show)
+
+                    # Create columns for this row
+                    worker_cols = st.columns(end_worker - start_worker)
+
+                    # Populate each worker column in this row
+                    for col_idx, worker_idx in enumerate(range(start_worker, end_worker)):
+                        with worker_cols[col_idx]:
+                            st.markdown(f"**Worker {worker_idx + 1}**")
+
+                            # Get companies for this worker (round-robin distribution)
+                            worker_companies = []
+                            for i, (company_name, progress) in enumerate(all_progress_items):
+                                if i % workers_to_show == worker_idx:
+                                    worker_companies.append((company_name, progress))
+
+                            # Build log for this worker - show only recent activity
+                            active_log = []
+                            completed_log = []
+
+                            for company_name, progress in worker_companies:
+                                status_emoji = {
+                                    "pending": "⏳",
+                                    "config": "🔧",
+                                    "fetch": "🌐",
+                                    "parse": "📄",
+                                    "save": "💾",
+                                    "complete": "✅",
+                                    "error": "❌",
+                                    "skip": "⏭️"
+                                }.get(progress.status, "⏺️")
+
+                                log_line = f"{status_emoji} {company_name}"
+
+                                # Add details for active companies
+                                if progress.status not in ("complete", "error", "skip"):
+                                    if progress.current_stage:
+                                        log_line += f"\n  ↳ {progress.current_stage}"
+                                    active_log.append(log_line)
+                                else:
+                                    # Completed/errored/skipped - show summary
+                                    if progress.status == "skip":
+                                        # Show skip reason (first 35 chars)
+                                        if progress.error_message:
+                                            log_line += f"\n  {progress.error_message[:35]}..."
+                                    elif progress.jobs_found > 0:
+                                        log_line += f" ({progress.jobs_found} jobs)"
+                                    elif progress.error_message:
+                                        # Show first 40 chars of error
+                                        error_short = progress.error_message[:40]
+                                        log_line += f"\n  ⚠️ {error_short}..."
+                                    completed_log.append(log_line)
+
+                            # Show active work first, then recent completions (max 5)
+                            display_log = active_log + completed_log[-5:]
+
+                            if display_log:
+                                # Use st.code for better display with syntax highlighting disabled
+                                log_text = "\n".join(display_log)
+                                st.code(log_text, language=None)
+                            else:
+                                st.caption("🟢 Idle - waiting for work")
+
+                # Show summary stats
+                completed_count = sum(1 for _, p in all_progress_items if p.status == "complete")
+                error_count = sum(1 for _, p in all_progress_items if p.status == "error")
+                skipped_count = sum(1 for _, p in all_progress_items if p.status == "skip")
+                active_count = sum(1 for _, p in all_progress_items if p.status in ("pending", "config", "fetch", "parse", "save"))
+
+                st.markdown(f"**Status:** ✅ {completed_count} completed • ⏭️ {skipped_count} skipped • ❌ {error_count} failed • 🔄 {active_count} active")
+
+        st.markdown("---")
+
+    # New Scraping Job Configuration
+    st.subheader("➕ Create New Scraping Job")
+
+    col1, col2, col3 = st.columns(3)
+
+    with col1:
+        job_name = st.text_input(
+            "Job Name",
+            value=f"Scrape {datetime.now().strftime('%Y-%m-%d %H:%M')}",
+            help="Give this scraping job a descriptive name"
+        )
+
+    with col2:
+        scrape_mode = st.selectbox(
+            "Scraping Mode",
+            options=["Selected Companies", "Batch (Top 10)", "All Companies"],
+            help="Choose which companies to scrape"
+        )
+
+    with col3:
+        max_workers = st.number_input(
+            "Concurrent Workers",
+            min_value=1,
+            max_value=20,
+            value=5,
+            help="Number of companies to scrape simultaneously (recommended: 5-10)"
+        )
+
+    # Add skip control toggle
+    force_scrape = st.checkbox(
+        "🔄 Force Scrape (Bypass Cache)",
+        value=False,
+        help="Bypass recently scraped check and scrape all companies regardless of last scrape time"
+    )
+
+    # Company selection based on mode
+    if scrape_mode == "Selected Companies":
+        all_companies = db.query(Company).filter(Company.status == "active").all()
+
+        if all_companies:
+            company_options = {c.name: c for c in all_companies}
+            selected_company_names = st.multiselect(
+                "Select companies to scrape:",
+                options=list(company_options.keys()),
+                help="Select one or more companies - board configuration will be detected automatically if needed"
+            )
+            companies_to_scrape = [company_options[name] for name in selected_company_names]
         else:
-            st.warning("⚠️ No previous scraping logs found")
+            st.warning("⚠️ No companies found. Please add companies first.")
+            companies_to_scrape = []
+
+    elif scrape_mode == "Batch (Top 10)":
+        st.info("Will scrape the first 10 active companies")
+        companies_to_scrape = db.query(Company).filter(Company.status == "active").limit(10).all()
+
+    else:  # All Companies
+        st.warning("⚠️ This will scrape ALL active companies. This may take a long time!")
+        companies_to_scrape = db.query(Company).filter(Company.status == "active").all()
+
+    # Show selected companies
+    if companies_to_scrape:
+        st.info(f"📋 {len(companies_to_scrape)} companies selected • {int(max_workers)} concurrent workers • Estimated time: ~{len(companies_to_scrape) / max_workers:.0f}min")
+
+        # Display company list in compact format
+        company_chips = ", ".join([c.name for c in companies_to_scrape[:10]])
+        if len(companies_to_scrape) > 10:
+            company_chips += f" ... and {len(companies_to_scrape) - 10} more"
+        st.caption(company_chips)
+
+    st.markdown("---")
+
+    # Start Scraping Button
+    col1, col2, col3 = st.columns([2, 1, 1])
+
+    with col1:
+        can_start = len(companies_to_scrape) > 0 and len(active_jobs) < 5  # Limit to 5 concurrent jobs
+
+        if not can_start and len(active_jobs) >= 5:
+            st.warning("⚠️ Maximum 5 concurrent jobs allowed. Cancel or wait for existing jobs to complete.")
+
+        if st.button("▶️ Start Scraping Job", use_container_width=True, type="primary", disabled=not can_start):
+            # Create the scraping job
+            company_ids = [c.id for c in companies_to_scrape]
+            company_names = [c.name for c in companies_to_scrape]
+
+            scraping_job = job_manager.create_job(job_name, company_ids, company_names, int(max_workers))
+
+            # Define function to scrape a single company
+            def scrape_single_company(company_id: int, company_name: str, job: ScrapingJob, force: bool = False):
+                """Scrape a single company (runs in thread pool)."""
+                if job.cancel_requested:
+                    return
+
+                # Get fresh database session for this thread
+                with get_session() as worker_db:
+                    worker_scraper_service = ScraperService(worker_db)
+                    worker_job_service = JobService(worker_db)
+
+                    # Get company object
+                    company = worker_db.query(Company).filter(Company.id == company_id).first()
+                    if not company:
+                        job.complete_company(company_name, False, "Company not found")
+                        return
+
+                    # Check if should skip (Phase 1 cache logic)
+                    should_skip, skip_reason = should_skip_company_scrape(company, force_scrape=force)
+                    if should_skip:
+                        job.update_company_progress(company_name, "skip", f"Skipped: {skip_reason}", {
+                            "skipped": True,
+                            "reason": skip_reason
+                        })
+                        job.complete_company(company_name, True, skip_reason, skipped=True)
+                        return
+
+                    # Create progress callback
+                    def progress_callback(stage, message, data, name=company_name):
+                        job.update_company_progress(name, stage, message, data)
+
+                    try:
+                        # Auto-configure and scrape
+                        jobs_data, auto_configured = worker_scraper_service.auto_configure_and_scrape_company(
+                            company,
+                            progress_callback=progress_callback
+                        )
+
+                        if auto_configured:
+                            job.update_company_progress(company_name, "config", "Auto-configured", {
+                                "auto_configured": True,
+                                "board_type": company.board_type
+                            })
+
+                        if jobs_data:
+                            # Save jobs with hash-based change detection
+                            saved_jobs = worker_job_service.save_scraped_jobs(company.id, jobs_data)
+
+                            # Get save stats for UI display
+                            save_stats = worker_job_service.get_last_save_stats()
+
+                            stats_msg = f"Saved: {save_stats['new']} new, {save_stats['updated']} updated, {save_stats['unchanged']} unchanged"
+
+                            job.update_company_progress(company_name, "save", stats_msg, {
+                                "job_count": len(saved_jobs),
+                                "new": save_stats['new'],
+                                "updated": save_stats['updated'],
+                                "unchanged": save_stats['unchanged']
+                            })
+
+                            # Mark successful scrape
+                            mark_company_scrape_success(company)
+                            job.complete_company(company_name, True)
+                        else:
+                            error_msg = company.last_error or "No jobs found"
+                            mark_company_scrape_failure(company, error_msg)
+                            job.complete_company(company_name, False, error_msg)
+
+                    except Exception as e:
+                        mark_company_scrape_failure(company, str(e))
+                        job.complete_company(company_name, False, str(e))
+
+                    worker_db.commit()
+
+            # Define scraping worker function that manages the thread pool
+            def scrape_worker(job: ScrapingJob):
+                """Background worker that performs parallel scraping using ThreadPoolExecutor."""
+                job.start()
+
+                # Use ThreadPoolExecutor to scrape companies in parallel
+                with ThreadPoolExecutor(max_workers=job.max_workers) as executor:
+                    # Submit all companies to the pool
+                    futures = [
+                        executor.submit(scrape_single_company, company_id, company_name, job, force_scrape)
+                        for company_id, company_name in zip(job.company_ids, job.company_names)
+                    ]
+
+                    # Wait for all to complete (or cancellation)
+                    for future in futures:
+                        if job.cancel_requested:
+                            # Cancel remaining futures
+                            for f in futures:
+                                f.cancel()
+                            break
+                        future.result()  # Wait for completion
+
+                # Mark job as complete
+                if job.cancel_requested:
+                    job.cancel()
+                else:
+                    job.complete()
+
+            # Start scraping in background thread
+            thread = threading.Thread(target=scrape_worker, args=(scraping_job,), daemon=True)
+            scraping_job.thread = thread
+            thread.start()
+
+            st.success(f"✓ Started scraping job: {job_name}")
+            st.rerun()
+
+    with col2:
+        if st.button("🔄 Refresh", use_container_width=True):
+            job_manager.cleanup_old_jobs(keep_count=10)
+            st.rerun()
+
+    with col3:
+        if st.button("📋 View Jobs", use_container_width=True):
+            st.switch_page("pages/1_📋_Jobs.py")
+
+    # Auto-refresh for active jobs
+    if active_jobs:
+        st.info("💡 Page auto-refreshes every 2 seconds while jobs are running")
+        import time
+        time.sleep(2)
+        st.rerun()
+
+    st.markdown("---")
+
+    # Completed Jobs History
+    st.subheader("📜 Recent Job History")
+
+    all_jobs = job_manager.get_all_jobs()
+    completed_jobs = [j for j in all_jobs if j.status in (JobStatus.COMPLETED, JobStatus.FAILED, JobStatus.CANCELLED)]
+
+    if completed_jobs:
+        for job in completed_jobs[:5]:  # Show last 5 completed jobs
+            status_emoji = {
+                JobStatus.COMPLETED: "✅",
+                JobStatus.FAILED: "❌",
+                JobStatus.CANCELLED: "🛑"
+            }.get(job.status, "⏺️")
+
+            with st.expander(f"{status_emoji} {job.name} - {job.status.value}", expanded=False):
+                summary = job.get_summary()
+
+                col1, col2, col3, col4 = st.columns(4)
+
+                with col1:
+                    st.metric("Companies", f"{summary['completed']}/{summary['total']}")
+
+                with col2:
+                    st.metric("Failed", summary['failed'])
+
+                with col3:
+                    st.metric("Jobs Scraped", summary['jobs_scraped'])
+
+                with col4:
+                    st.metric("Auto-Configured", summary['auto_configured'])
+
+                # Show timing
+                if job.started_at and job.completed_at:
+                    duration = (job.completed_at - job.started_at).total_seconds()
+                    st.caption(f"Duration: {duration:.1f}s | Started: {job.started_at.strftime('%H:%M:%S')} | Ended: {job.completed_at.strftime('%H:%M:%S')}")
+
+                # Show detailed log
+                if st.checkbox("Show detailed log", key=f"show_log_{job.job_id}"):
+                    log_text = "\n".join(job.get_detailed_log())
+                    st.text_area("Detailed Log", log_text, height=200, key=f"hist_log_{job.job_id}")
     else:
-        st.warning("⚠️ Logs directory not found")
+        st.info("No completed jobs yet")
 
-# Quick actions
-st.markdown("---")
-st.subheader("⚡ Quick Actions")
+    st.markdown("---")
 
-col1, col2, col3 = st.columns(3)
+    # Quick actions
+    st.subheader("⚡ Quick Actions")
 
-with col1:
-    if st.button("🧪 Test Single Company", use_container_width=True):
-        st.info("Go to Companies page to test scraping for individual companies")
+    col1, col2, col3 = st.columns(3)
 
-with col2:
-    if st.button("📊 View Statistics", use_container_width=True):
-        # Show detailed stats
-        with st.expander("Detailed Statistics", expanded=True):
-            st.write("**Company Stats:**")
-            st.write(f"- Total companies: {total_companies}")
-            st.write(f"- Companies with URLs: {companies_with_urls}")
-            st.write(f"- Companies without URLs: {total_companies - companies_with_urls}")
+    with col1:
+        if st.button("🏢 Manage Companies", use_container_width=True):
+            st.switch_page("pages/2_🏢_Companies.py")
 
-            st.write("\n**Job Stats:**")
-            st.write(f"- Total jobs scraped: {total_jobs}")
-            st.write(f"- Average jobs per company: {total_jobs / companies_with_urls:.1f}" if companies_with_urls > 0 else "N/A")
+    with col2:
+        if st.button("🎯 Match All Jobs", use_container_width=True):
+            st.switch_page("pages/1_📋_Jobs.py")
 
-            # Top companies by job count
-            top_companies = db.query(
-                Company.name,
-                db.func.count(JobPosting.id).label('job_count')
-            ).join(JobPosting).group_by(Company.id).order_by(db.text('job_count DESC')).limit(10).all()
-
-            if top_companies:
-                st.write("\n**Top 10 Companies by Jobs:**")
-                for i, (name, count) in enumerate(top_companies, 1):
-                    st.write(f"{i}. {name}: {count} jobs")
-
-with col3:
-    if st.button("🗄️ View Logs Directory", use_container_width=True):
-        log_dir = Path("data/logs")
-        if log_dir.exists():
-            st.write("**Available Log Files:**")
-            log_files = sorted(log_dir.glob("*.log"), reverse=True)[:10]
-            for log_file in log_files:
-                st.write(f"- {log_file.name}")
-        else:
-            st.warning("Logs directory not found")
+    with col3:
+        if st.button("📊 View Dashboard", use_container_width=True):
+            st.switch_page("app.py")

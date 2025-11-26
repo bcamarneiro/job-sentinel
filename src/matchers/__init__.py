@@ -1,6 +1,5 @@
-"""Job matching algorithms."""
+"""LLM-powered job matching algorithms."""
 
-from .matcher_service import MatcherService
-from .simple_matcher import SimpleMatcher
+from .matcher_service import MatcherService, MatchResult
 
-__all__ = ["SimpleMatcher", "MatcherService"]
+__all__ = ["MatcherService", "MatchResult"]

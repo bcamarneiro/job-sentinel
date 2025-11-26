@@ -36,7 +36,7 @@ class GreenhouseScraper(BaseScraper):
             board_id = company_domain.split(".")[0] if "." in company_domain else company_domain
             board_id = board_id.replace(" ", "-").lower()
 
-            # Fetch all jobs from the board
+            # Fetch all jobs from the board (list endpoint - basic info only)
             url = f"{self.BASE_URL}/{board_id}/jobs"
             logger.info(f"Fetching Greenhouse jobs for {company_name} at {url}")
 
@@ -46,14 +46,27 @@ class GreenhouseScraper(BaseScraper):
             data = response.json()
             job_list = data.get("jobs", [])
 
-            logger.info(f"Found {len(job_list)} jobs for {company_name}")
+            logger.info(f"Found {len(job_list)} jobs for {company_name}, fetching details...")
 
             for job in job_list:
-                job_data = self._parse_greenhouse_job(job, company_name)
-                if job_data:
-                    jobs.append(job_data)
+                # Fetch full job details including content
+                job_id = job.get("id")
+                if job_id:
+                    detail_url = f"{self.BASE_URL}/{board_id}/jobs/{job_id}"
+                    try:
+                        detail_response = self.client.get(detail_url)
+                        detail_response.raise_for_status()
+                        job_detail = detail_response.json()
 
-                self._rate_limit()
+                        job_data = self._parse_greenhouse_job(job_detail, company_name)
+                        if job_data:
+                            jobs.append(job_data)
+                    except Exception as e:
+                        logger.warning(f"Error fetching details for job {job_id}: {e}")
+                        # Fall back to basic job info without content
+                        job_data = self._parse_greenhouse_job(job, company_name)
+                        if job_data:
+                            jobs.append(job_data)
 
         except Exception as e:
             logger.error(f"Error scraping Greenhouse for {company_name}: {e}")

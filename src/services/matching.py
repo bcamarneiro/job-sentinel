@@ -1,5 +1,6 @@
-"""Matching service for job matching logic."""
+"""Matching service for LLM-powered job matching logic."""
 
+import asyncio
 import logging
 from typing import Optional
 
@@ -7,14 +8,14 @@ from sqlalchemy import func
 
 from src.config import settings
 from src.database.models import JobPosting, MatchScore, UserProfile
-from src.matchers import MatcherService, SimpleMatcher
+from src.matchers import MatcherService
 from src.services.base import BaseService
 
 logger = logging.getLogger(__name__)
 
 
 class MatchingService(BaseService):
-    """Service for job matching operations."""
+    """Service for LLM-powered job matching operations."""
 
     def __init__(self, db):
         """Initialize matching service.
@@ -30,7 +31,7 @@ class MatchingService(BaseService):
         job: JobPosting,
         user_profile: Optional[UserProfile] = None,
     ) -> Optional[MatchScore]:
-        """Match a single job against user profile.
+        """Match a single job against user profile using LLM.
 
         Args:
             job: Job to match
@@ -46,12 +47,12 @@ class MatchingService(BaseService):
                 logger.warning("No user profile found, cannot match jobs")
                 return None
 
-        # Use SimpleMatcher for rule-based matching
-        matcher = SimpleMatcher(user_profile)
-        match_result = matcher.match(job)
+        # Use async LLM matching
+        match_result = asyncio.run(self.matcher_service.match_job_async(job))
 
-        # Only create match score if above minimum threshold
-        if match_result.score < settings.min_match_score:
+        # Use profile's min_match_score from preferences dict, fallback to settings
+        min_score = user_profile.preferences.get("min_match_score", settings.min_match_score)
+        if match_result.score < min_score:
             return None
 
         # Check if match already exists
@@ -116,7 +117,7 @@ class MatchingService(BaseService):
         limit: int = 100,
         user_profile: Optional[UserProfile] = None,
     ) -> int:
-        """Match all unmatched active jobs.
+        """Match all unmatched active jobs using LLM.
 
         Args:
             limit: Maximum number of jobs to match

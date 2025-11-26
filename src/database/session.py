@@ -8,11 +8,16 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from src.config import settings
 
-# Create engine
+# Create engine with connection pooling for concurrent access
 engine = create_engine(
     settings.database_url,
     echo=settings.log_level == "DEBUG",
     connect_args={"check_same_thread": False} if "sqlite" in settings.database_url else {},
+    pool_size=20,  # Maximum number of persistent connections
+    max_overflow=30,  # Additional connections when pool is exhausted
+    pool_timeout=60,  # Wait up to 60 seconds for a connection
+    pool_recycle=3600,  # Recycle connections after 1 hour
+    pool_pre_ping=True,  # Verify connections before using them
 )
 
 # Create session factory

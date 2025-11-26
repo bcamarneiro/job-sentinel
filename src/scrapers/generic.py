@@ -87,8 +87,6 @@ class GenericPlaywrightScraper(BaseScraper):
                 if job_data:
                     jobs.append(job_data)
 
-            self._rate_limit()
-
         except PlaywrightTimeout:
             logger.error(f"Timeout loading careers page for {company_name}: {careers_url}")
         except Exception as e:

@@ -1,32 +1,60 @@
 """Profile page - Configure skills and preferences for job matching."""
 
 import streamlit as st
-import json
-from pathlib import Path
+from src.database.session import get_session
+from src.database.models import UserProfile
 
 st.set_page_config(page_title="Profile", page_icon="👤", layout="wide")
 
 st.title("👤 Your Profile")
 st.markdown("Configure your skills, preferences, and criteria for job matching")
 
-# Profile file location
-profile_file = Path("data/profile.json")
+# Experience level mapping
+experience_map = {
+    "junior": 2,
+    "mid": 5,
+    "senior": 8,
+    "lead": 12,
+    "principal": 15
+}
 
-# Load existing profile or create default
-if profile_file.exists():
-    with open(profile_file, 'r') as f:
-        profile = json.load(f)
-else:
-    profile = {
-        "name": "",
-        "skills": [],
-        "preferred_tech": [],
-        "remote_preference": "remote",
-        "locations": [],
-        "experience_level": "mid",
-        "min_match_score": 60,
-        "exclude_keywords": []
-    }
+experience_reverse_map = {v: k for k, v in experience_map.items()}
+
+# Load profile from database
+with get_session() as db:
+    profile = db.query(UserProfile).first()
+
+    if not profile:
+        st.warning("⚠️ No profile found. Creating a new one...")
+        profile = UserProfile(
+            version=1,
+            experience_years=5,
+            skills={"technical": [], "preferred": []},
+            desired_roles={"primary": [], "secondary": []},
+            preferences={
+                "remote_preference": "remote",
+                "locations": ["Remote"],
+                "min_match_score": 60,
+                "exclude_keywords": []
+            }
+        )
+        db.add(profile)
+        db.commit()
+        db.refresh(profile)
+
+    # Extract values
+    skills = profile.skills.get("technical", [])
+    preferred_tech = profile.skills.get("preferred", [])
+    experience_years = profile.experience_years
+    experience_level = experience_reverse_map.get(experience_years, "mid")
+
+    prefs = profile.preferences
+    remote_preference = prefs.get("remote_preference", "remote")
+    locations = prefs.get("locations", ["Remote"])
+    min_match_score = prefs.get("min_match_score", 60)
+    exclude_keywords = prefs.get("exclude_keywords", [])
+
+    desired_roles = profile.desired_roles.get("primary", [])
 
 st.markdown("---")
 
@@ -36,14 +64,14 @@ st.subheader("📋 Basic Information")
 col1, col2 = st.columns(2)
 
 with col1:
-    name = st.text_input("Your Name", value=profile.get("name", ""), placeholder="John Doe")
-
-with col2:
-    experience_level = st.selectbox(
+    new_experience_level = st.selectbox(
         "Experience Level",
         options=["junior", "mid", "senior", "lead", "principal"],
-        index=["junior", "mid", "senior", "lead", "principal"].index(profile.get("experience_level", "mid"))
+        index=["junior", "mid", "senior", "lead", "principal"].index(experience_level)
     )
+
+with col2:
+    st.metric("Experience Years", experience_map[new_experience_level])
 
 # Skills & Technologies
 st.markdown("---")
@@ -57,14 +85,14 @@ with col1:
 
     skills_input = st.text_area(
         "Enter skills (one per line)",
-        value="\n".join(profile.get("skills", [])),
-        placeholder="Python\nReact\nDocker\nAWS",
+        value="\n".join(skills),
+        placeholder="Python\nReact\nDocker\nAWS\nTypeScript\nNode.js",
         height=200
     )
-    skills = [s.strip() for s in skills_input.split("\n") if s.strip()]
+    new_skills = [s.strip() for s in skills_input.split("\n") if s.strip()]
 
-    if skills:
-        st.info(f"✓ {len(skills)} skills configured")
+    if new_skills:
+        st.info(f"✓ {len(new_skills)} skills configured")
 
 with col2:
     st.markdown("**Preferred Technologies**")
@@ -72,47 +100,63 @@ with col2:
 
     preferred_tech_input = st.text_area(
         "Enter preferred tech (one per line)",
-        value="\n".join(profile.get("preferred_tech", [])),
-        placeholder="Kubernetes\nGraphQL\nPostgreSQL",
+        value="\n".join(preferred_tech),
+        placeholder="Kubernetes\nGraphQL\nPostgreSQL\nReact\nTypeScript",
         height=200
     )
-    preferred_tech = [t.strip() for t in preferred_tech_input.split("\n") if t.strip()]
+    new_preferred_tech = [t.strip() for t in preferred_tech_input.split("\n") if t.strip()]
 
-    if preferred_tech:
-        st.success(f"✓ {len(preferred_tech)} preferred technologies")
+    if new_preferred_tech:
+        st.success(f"✓ {len(new_preferred_tech)} preferred technologies")
+
+# Desired Roles
+st.markdown("---")
+st.subheader("🎯 Desired Roles")
+
+st.markdown("*Job titles you're interested in*")
+
+roles_input = st.text_area(
+    "Enter desired roles (one per line)",
+    value="\n".join(desired_roles) if desired_roles else "",
+    placeholder="Senior Software Engineer\nFull Stack Developer\nTech Lead\nStaff Engineer",
+    height=150
+)
+new_desired_roles = [r.strip() for r in roles_input.split("\n") if r.strip()]
+
+if new_desired_roles:
+    st.success(f"✓ {len(new_desired_roles)} desired roles")
 
 # Work Preferences
 st.markdown("---")
-st.subheader("🎯 Work Preferences")
+st.subheader("🌍 Work Preferences")
 
-col1, col2, col3 = st.columns(3)
+col1, col2 = st.columns(2)
 
 with col1:
-    remote_preference = st.selectbox(
+    new_remote_preference = st.selectbox(
         "Remote Work Preference",
         options=["remote", "hybrid", "onsite", "any"],
-        index=["remote", "hybrid", "onsite", "any"].index(profile.get("remote_preference", "remote"))
+        index=["remote", "hybrid", "onsite", "any"].index(remote_preference)
     )
 
 with col2:
-    min_match_score = st.slider(
+    new_min_match_score = st.slider(
         "Minimum Match Score (%)",
         min_value=0,
         max_value=100,
-        value=profile.get("min_match_score", 60),
+        value=min_match_score,
         step=5,
         help="Only show jobs with match score above this threshold"
     )
 
-with col3:
-    st.markdown("**Preferred Locations**")
-    locations_input = st.text_area(
-        "Enter locations (one per line)",
-        value="\n".join(profile.get("locations", [])),
-        placeholder="Remote\nSan Francisco, CA\nNew York, NY",
-        height=100
-    )
-    locations = [loc.strip() for loc in locations_input.split("\n") if loc.strip()]
+st.markdown("**Preferred Locations**")
+locations_input = st.text_area(
+    "Enter locations (one per line)",
+    value="\n".join(locations),
+    placeholder="Remote\nSan Francisco, CA\nNew York, NY\nLondon, UK",
+    height=100
+)
+new_locations = [loc.strip() for loc in locations_input.split("\n") if loc.strip()]
 
 # Exclusions
 st.markdown("---")
@@ -123,11 +167,11 @@ st.markdown("*Jobs containing these keywords will be filtered out or scored lowe
 
 exclude_input = st.text_area(
     "Enter keywords to exclude (one per line)",
-    value="\n".join(profile.get("exclude_keywords", [])),
+    value="\n".join(exclude_keywords),
     placeholder="Java\nPHP\nWindows Server\nOnsite only",
     height=100
 )
-exclude_keywords = [k.strip() for k in exclude_input.split("\n") if k.strip()]
+new_exclude_keywords = [k.strip() for k in exclude_input.split("\n") if k.strip()]
 
 # Matching Algorithm
 st.markdown("---")
@@ -155,39 +199,41 @@ with st.expander("ℹ️ How Job Matching Works"):
 # Save Profile
 st.markdown("---")
 
-col1, col2, col3 = st.columns([2, 1, 1])
+col1, col2 = st.columns([3, 1])
 
 with col1:
     if st.button("💾 Save Profile", use_container_width=True, type="primary"):
-        # Update profile
-        profile["name"] = name
-        profile["skills"] = skills
-        profile["preferred_tech"] = preferred_tech
-        profile["remote_preference"] = remote_preference
-        profile["locations"] = locations
-        profile["experience_level"] = experience_level
-        profile["min_match_score"] = min_match_score
-        profile["exclude_keywords"] = exclude_keywords
+        with get_session() as db:
+            profile = db.query(UserProfile).first()
 
-        # Ensure data directory exists
-        profile_file.parent.mkdir(parents=True, exist_ok=True)
+            if not profile:
+                profile = UserProfile(version=1)
+                db.add(profile)
 
-        # Save to file
-        with open(profile_file, 'w') as f:
-            json.dump(profile, f, indent=2)
+            # Update profile
+            profile.experience_years = experience_map[new_experience_level]
+            profile.skills = {
+                "technical": new_skills,
+                "preferred": new_preferred_tech
+            }
+            profile.desired_roles = {
+                "primary": new_desired_roles,
+                "secondary": []
+            }
+            profile.preferences = {
+                "remote_preference": new_remote_preference,
+                "locations": new_locations,
+                "min_match_score": new_min_match_score,
+                "exclude_keywords": new_exclude_keywords
+            }
 
-        st.success("✓ Profile saved successfully!")
+            db.commit()
+            st.success("✓ Profile saved successfully to database!")
+            st.rerun()
 
 with col2:
-    if st.button("🔄 Reset to Defaults", use_container_width=True):
-        if profile_file.exists():
-            profile_file.unlink()
-        st.info("Profile reset to defaults. Refresh the page.")
-        st.rerun()
-
-with col3:
     if st.button("🧪 Test Matching", use_container_width=True):
-        st.info("Go to Jobs page to see match scores for all jobs")
+        st.switch_page("pages/1_📋_Jobs.py")
 
 # Profile Summary
 st.markdown("---")
@@ -196,24 +242,25 @@ st.subheader("📊 Profile Summary")
 col1, col2, col3 = st.columns(3)
 
 with col1:
-    st.metric("Total Skills", len(skills))
-    st.metric("Preferred Tech", len(preferred_tech))
+    st.metric("Total Skills", len(new_skills))
+    st.metric("Preferred Tech", len(new_preferred_tech))
 
 with col2:
-    st.metric("Experience Level", experience_level.capitalize())
-    st.metric("Remote Preference", remote_preference.capitalize())
+    st.metric("Experience Level", new_experience_level.capitalize())
+    st.metric("Remote Preference", new_remote_preference.capitalize())
 
 with col3:
-    st.metric("Min Score Threshold", f"{min_match_score}%")
-    st.metric("Excluded Keywords", len(exclude_keywords))
+    st.metric("Min Score Threshold", f"{new_min_match_score}%")
+    st.metric("Excluded Keywords", len(new_exclude_keywords))
 
 # Quick Tips
 st.markdown("---")
 st.info("""
 💡 **Tips for Better Matching:**
 - Be specific with your skills (e.g., "React" instead of "Frontend")
-- List your most important preferred technologies first
+- List your most important preferred technologies
 - Set realistic minimum match scores (60-70% is a good starting point)
 - Update your profile regularly as you learn new skills
 - Use exclude keywords to filter out jobs you're definitely not interested in
+- After saving, go to the Jobs page and click "Match Unmatched Jobs"
 """)

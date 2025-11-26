@@ -26,6 +26,7 @@ class Settings(BaseSettings):
 
     # API Keys
     anthropic_api_key: Optional[str] = Field(default=None, alias="ANTHROPIC_API_KEY")
+    brave_search_api_key: Optional[str] = Field(default=None, alias="BRAVE_SEARCH_API_KEY")
     linkedin_api_key: Optional[str] = None
 
     # Scraping
@@ -36,10 +37,6 @@ class Settings(BaseSettings):
     # Matching
     min_match_score: int = Field(default=70)
     high_priority_threshold: int = Field(default=85)
-
-    # Feature Flags (Phase 2)
-    use_llm_parsing: bool = Field(default=False)
-    use_llm_matching: bool = Field(default=False)
 
     # Scheduling
     morning_routine_hour: int = Field(default=6)

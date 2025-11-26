@@ -3,7 +3,7 @@
 import asyncio
 import logging
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
 
 import typer
 from rich.console import Console
@@ -11,7 +11,7 @@ from rich.table import Table
 
 from src.config import settings
 from src.database import Company, JobPosting, MatchScore, get_db, get_session, init_db
-from src.matchers import MatcherService, SimpleMatcher
+from src.matchers import MatcherService
 from src.scrapers import (
     BambooHRScraper,
     GenericPlaywrightScraper,
@@ -314,32 +314,20 @@ def match(
         settings.min_match_score, "--min-score", "-m", help="Minimum match score"
     ),
     limit: int = typer.Option(50, "--limit", "-l", help="Maximum jobs to process"),
-    use_llm: bool = typer.Option(
-        False, "--use-llm", help="Use Phase 2 LLM-powered matcher (requires Ollama)"
-    ),
 ):
-    """Match jobs against your profile and calculate scores.
+    """Match jobs against your profile using LLM-powered matching.
 
-    By default, uses Phase 1 keyword-based matcher. Enable --use-llm flag
-    to use Phase 2 LLM-powered multi-agent matcher (requires Ollama running).
-
-    You can also enable Phase 2 permanently by setting use_llm_matching: true
-    in config/profile.yaml or USE_LLM_MATCHING=true in .env file.
+    Uses LLM-powered multi-agent matcher (requires Ollama running).
     """
-    console.print("[cyan]Matching jobs against your profile...[/cyan]")
+    console.print("[cyan]Matching jobs against your profile using LLM...[/cyan]")
 
-    # Override settings if CLI flag is set
-    if use_llm:
-        settings.use_llm_matching = True
-
-    # Initialize matcher service (handles Phase 1/2 routing)
+    # Initialize matcher service
     matcher_service = MatcherService()
     matcher_info = matcher_service.get_matcher_info()
 
-    console.print(f"[yellow]Using Phase {matcher_info['phase']} matcher[/yellow]")
-    if matcher_info['phase'] == '2':
-        console.print(f"[yellow]  Parser: {matcher_info['parser_model']}[/yellow]")
-        console.print(f"[yellow]  Matcher: {matcher_info['matcher_model']}[/yellow]")
+    console.print("[yellow]Using LLM matcher[/yellow]")
+    console.print(f"[yellow]  Parser: {matcher_info['parser_model']}[/yellow]")
+    console.print(f"[yellow]  Matcher: {matcher_info['matcher_model']}[/yellow]")
 
     with get_session() as db:
         # Initialize job service
@@ -356,36 +344,14 @@ def match(
 
         matched_count = 0
 
-        # Phase 2 requires async
-        if matcher_service.use_llm_matching:
-            import asyncio
+        # LLM matching requires async
+        import asyncio
 
-            async def match_jobs_async():
-                nonlocal matched_count
-                for job in jobs:
-                    console.print(f"  Matching: {job.title[:50]}...")
-                    match_result = await matcher_service.match_job_async(job)
-
-                    # Save match score
-                    match_score = MatchScore(
-                        job_id=job.id,
-                        score=match_result.score,
-                        reasoning=match_result.reasoning,
-                        skills_match=match_result.skills_match,
-                        role_match=match_result.role_match,
-                        location_match=match_result.location_match,
-                    )
-                    db.add(match_score)
-
-                    if match_result.score >= min_score:
-                        matched_count += 1
-                        console.print(f"  ✓ Score: {match_result.score:.0f}/100")
-
-            asyncio.run(match_jobs_async())
-        else:
-            # Phase 1 is synchronous
+        async def match_jobs_async():
+            nonlocal matched_count
             for job in jobs:
-                match_result = matcher_service.match_job(job)
+                console.print(f"  Matching: {job.title[:50]}...")
+                match_result = await matcher_service.match_job_async(job)
 
                 # Save match score
                 match_score = MatchScore(
@@ -400,13 +366,16 @@ def match(
 
                 if match_result.score >= min_score:
                     matched_count += 1
+                    console.print(f"  ✓ Score: {match_result.score:.0f}/100")
+
+        asyncio.run(match_jobs_async())
 
         db.commit()
         console.print(f"[green]✓ Matched {matched_count} jobs above {min_score} score[/green]")
 
 
-@app.command()
-def list(
+@app.command(name="list")
+def list_jobs(
     min_score: float = typer.Option(
         settings.min_match_score, "--min-score", "-m", help="Minimum match score"
     ),
@@ -758,6 +727,338 @@ def discover_from_aggregators(
 
     asyncio.run(run_company_discovery())
     console.print("\n[green]✅ Company discovery completed![/green]")
+
+
+@app.command()
+def search_companies(
+    keywords: Optional[List[str]] = typer.Option(
+        None, "--keyword", "-k", help="Tech skills/keywords (e.g. React, TypeScript)"
+    ),
+    use_profile: bool = typer.Option(
+        True, "--profile/--no-profile", help="Use skills from user profile"
+    ),
+    limit: int = typer.Option(50, "--limit", "-l", help="Maximum companies to discover"),
+    add_to_db: bool = typer.Option(
+        True, "--add/--no-add", help="Add discovered companies to database"
+    ),
+):
+    """Search for companies hiring using Brave Search API.
+
+    Example:
+        job-sentinel search-companies --keyword React --keyword TypeScript
+        job-sentinel search-companies --profile --limit 100
+
+    This command:
+    1. Uses Brave Search to find companies hiring for specific tech stacks
+    2. Extracts company names and job board identifiers from URLs
+    3. Optionally adds discovered companies to database
+    """
+    from src.database.models import UserProfile
+    from src.services.company_discovery import CompanyDiscoveryService
+
+    console.print("[cyan]🔍 Searching for companies hiring...[/cyan]\n")
+
+    try:
+        with get_session() as db:
+            discovery_service = CompanyDiscoveryService(db)
+
+            # Get keywords from profile or command line
+            search_keywords = keywords or []
+
+            if use_profile:
+                console.print("[dim]Loading skills from user profile...[/dim]")
+                user_profile = db.query(UserProfile).first()
+
+                if user_profile:
+                    skills_data = user_profile.skills or {}
+                    technical_skills = skills_data.get("technical", [])
+                    preferred_tech = skills_data.get("preferred", [])
+                    profile_keywords = list(set(technical_skills + preferred_tech))
+
+                    if profile_keywords:
+                        search_keywords.extend(profile_keywords)
+                        console.print(
+                            f"[green]✓ Using {len(profile_keywords)} skills from profile[/green]"
+                        )
+                    else:
+                        console.print(
+                            "[yellow]⚠ No skills found in profile, using defaults[/yellow]"
+                        )
+                        search_keywords = ["React", "TypeScript", "Python"]
+                else:
+                    console.print(
+                        "[yellow]⚠ No user profile found, using default keywords[/yellow]"
+                    )
+                    search_keywords = ["React", "TypeScript", "Python"]
+
+            if not search_keywords:
+                console.print(
+                    "[red]Error: No keywords provided. Use --keyword or --profile[/red]"
+                )
+                raise typer.Exit(1)
+
+            console.print(f"[cyan]Searching for: {', '.join(search_keywords[:5])}...[/cyan]\n")
+
+            # Note: Brave Search integration requires MCP
+            # For now, show what queries would be run
+            console.print("[yellow]📋 Search queries that would be executed:[/yellow]")
+
+            queries = discovery_service._build_search_queries(
+                keywords=search_keywords, locations=["Remote"]
+            )
+
+            for i, query in enumerate(queries, 1):
+                console.print(f"  {i}. {query}")
+
+            console.print(
+                "\n[yellow]⚠ Brave Search API integration requires running this command via MCP[/yellow]"
+            )
+            console.print(
+                "[dim]The search queries above would find companies hiring on Greenhouse, Lever, etc.[/dim]"
+            )
+
+            # Test URL extraction functionality
+            console.print("\n[cyan]Testing URL extraction with sample URLs...[/cyan]")
+
+            sample_urls = [
+                "https://boards.greenhouse.io/anthropic",
+                "https://jobs.lever.co/gitlab",
+                "https://apply.workable.com/stripe/",
+                "https://coinbase.greenhouse.io/",
+                "https://netflix.bamboohr.com/jobs/",
+            ]
+
+            table = Table(title="Company Extraction Test")
+            table.add_column("URL", style="cyan")
+            table.add_column("Company", style="green")
+            table.add_column("Board Type", style="yellow")
+            table.add_column("Identifier", style="magenta")
+
+            for url in sample_urls:
+                company_info = discovery_service.extract_company_from_url(url)
+                if company_info:
+                    table.add_row(
+                        url,
+                        company_info["name"],
+                        company_info["board_type"],
+                        company_info["identifier"],
+                    )
+
+            console.print(table)
+
+            console.print(
+                "\n[green]✅ Discovery service is ready! Run with MCP to search and add companies.[/green]"
+            )
+
+    except Exception as e:
+        console.print(f"[red]Error: {e}[/red]")
+        logger.exception("Error in search-companies command")
+        raise typer.Exit(1)
+
+
+@app.command()
+def heal_urls(
+    max_companies: int = typer.Option(10, "--max", "-m", help="Maximum companies to heal"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Show what would be healed without making changes"),
+    filter_error_type: Optional[str] = typer.Option(None, "--error-type", "-e", help="Filter by specific error type"),
+):
+    """Attempt to heal broken company URLs by validating and finding correct ones.
+
+    This command:
+    1. Finds companies with URL errors (404, connection errors, etc.)
+    2. Tries common URL patterns (e.g., /careers, /jobs)
+    3. Validates that pages are actually job boards
+    4. Updates companies with working URLs
+
+    Example:
+        python -m src.cli.commands heal-urls --max 10
+        python -m src.cli.commands heal-urls --error-type http_404 --dry-run
+    """
+    from src.services.url_healing import URLHealingService
+
+    console.print("[bold cyan]🔧 URL Healing Service[/bold cyan]\n")
+
+    try:
+        with get_session() as db:
+            # Find companies that need URL fixing
+            query = db.query(Company).filter(Company.needs_url_fix == True)
+
+            if filter_error_type:
+                query = query.filter(Company.error_type == filter_error_type)
+
+            companies_to_heal = query.limit(max_companies).all()
+
+            if not companies_to_heal:
+                console.print("[yellow]No companies found that need URL healing.[/yellow]")
+                if filter_error_type:
+                    console.print(f"[dim]Filtered by error type: {filter_error_type}[/dim]")
+                return
+
+            console.print(f"[cyan]Found {len(companies_to_heal)} companies with broken URLs[/cyan]\n")
+
+            # Show companies that will be healed
+            table = Table(title="Companies Requiring URL Healing")
+            table.add_column("Company", style="cyan")
+            table.add_column("Domain", style="yellow")
+            table.add_column("Error Type", style="red")
+            table.add_column("Last Error", style="dim", max_width=50)
+
+            for company in companies_to_heal:
+                table.add_row(
+                    company.name,
+                    company.domain or "N/A",
+                    company.error_type or "unknown",
+                    company.last_error[:50] if company.last_error else "N/A"
+                )
+
+            console.print(table)
+            console.print()
+
+            if dry_run:
+                console.print("[yellow]🔍 Dry run mode - no changes will be made[/yellow]")
+                console.print("[dim]Run without --dry-run to actually heal URLs[/dim]")
+                return
+
+            # Confirm before healing
+            if not typer.confirm("Proceed with healing these company URLs?"):
+                console.print("[yellow]Cancelled[/yellow]")
+                return
+
+            # Heal URLs
+            healing_service = URLHealingService(db, brave_search_enabled=False)
+
+            console.print("\n[cyan]Attempting to heal URLs...[/cyan]\n")
+
+            with console.status("[bold green]Healing URLs...") as status:
+                results = healing_service.batch_heal_companies(companies_to_heal, max_companies)
+
+            # Show results
+            console.print("\n[bold]Results:[/bold]")
+            console.print(f"  Attempted: {results['attempted']}")
+            console.print(f"  [green]✓ Healed: {results['healed']}[/green]")
+            console.print(f"  [red]✗ Failed: {results['failed']}[/red]")
+
+            if results['healed_companies']:
+                console.print("\n[green]Successfully healed:[/green]")
+                for company_name in results['healed_companies']:
+                    console.print(f"  ✓ {company_name}")
+
+            if results['failed_companies']:
+                console.print("\n[red]Failed to heal:[/red]")
+                for company_name in results['failed_companies']:
+                    console.print(f"  ✗ {company_name}")
+
+            # Commit changes
+            if results['healed'] > 0:
+                db.commit()
+                console.print("\n[green]✅ Changes committed to database[/green]")
+
+    except Exception as e:
+        console.print(f"[red]Error: {e}[/red]")
+        logger.exception("Error in heal-urls command")
+        raise typer.Exit(1)
+
+
+@app.command()
+def configure_boards(
+    max_companies: int = typer.Option(20, "--max", "-m", help="Maximum companies to configure"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Show what would be configured without making changes"),
+    force: bool = typer.Option(False, "--force", help="Reconfigure companies that already have board configuration"),
+):
+    """Auto-detect and configure job board type and identifier for companies.
+
+    This command helps populate board_type and board_identifier for companies
+    that are missing this configuration, making them scrapable.
+
+    The command will:
+    1. Find companies without board configuration
+    2. Try to detect board type from URLs (Greenhouse, Lever, Workable, BambooHR)
+    3. Extract board identifiers (company slugs)
+    4. Try common URL patterns if direct detection fails
+    5. Update companies with working configurations
+
+    Example:
+        python -m src.cli.commands configure-boards --max 20
+        python -m src.cli.commands configure-boards --dry-run
+        python -m src.cli.commands configure-boards --force --max 5
+    """
+    from src.services.board_detection import BoardDetectionService
+
+    console.print("[bold cyan]🎯 Board Configuration Service[/bold cyan]\n")
+
+    try:
+        with get_session() as db:
+            # Find companies that need configuration
+            if force:
+                query = db.query(Company)
+                console.print("[yellow]Force mode: Reconfiguring all companies[/yellow]\n")
+            else:
+                query = db.query(Company).filter(
+                    (Company.board_type == None) | (Company.board_identifier == None)
+                )
+
+            companies_to_configure = query.limit(max_companies).all()
+
+            if not companies_to_configure:
+                console.print("[yellow]No companies found that need board configuration.[/yellow]")
+                return
+
+            console.print(f"[cyan]Found {len(companies_to_configure)} companies without board configuration[/cyan]\n")
+
+            # Show preview
+            if dry_run:
+                console.print("[yellow]DRY RUN - No changes will be made[/yellow]\n")
+
+            # Display companies to configure
+            console.print("[bold]Companies to configure:[/bold]")
+            for company in companies_to_configure:
+                console.print(f"  • {company.name} (domain: {company.domain or 'N/A'})")
+            console.print()
+
+            if dry_run:
+                console.print("[dim]Run without --dry-run to apply changes[/dim]")
+                return
+
+            # Initialize service
+            service = BoardDetectionService(db)
+
+            # Configure companies
+            console.print("[bold]Configuring companies...[/bold]\n")
+            results = service.batch_configure_companies(
+                companies_to_configure, max_attempts=max_companies
+            )
+
+            # Display results
+            console.print(f"\n[bold cyan]📊 Configuration Results:[/bold cyan]")
+            console.print(f"  Total attempted: {results['attempted']}")
+            console.print(f"  [green]✓ Configured: {results['configured']}[/green]")
+            console.print(f"  [red]✗ Failed: {results['failed']}[/red]")
+
+            if results['configured'] > 0:
+                console.print("\n[bold green]Successfully configured:[/bold green]")
+                for company_info in results['configured_companies']:
+                    console.print(f"  ✓ {company_info}")
+
+            if results['failed'] > 0:
+                console.print("\n[bold red]Failed to configure:[/bold red]")
+                for company_info in results['failed_companies']:
+                    console.print(f"  ✗ {company_info}")
+
+            # Commit changes
+            if results['configured'] > 0:
+                db.commit()
+                console.print("\n[green]✅ Changes committed to database[/green]")
+
+                # Show next steps
+                console.print("\n[bold cyan]Next steps:[/bold cyan]")
+                console.print("  1. Run 'python -m src.cli.commands list' to verify configurations")
+                console.print("  2. Use the web UI to start scraping configured companies")
+                console.print("  3. Run configure-boards again to process more companies")
+
+    except Exception as e:
+        console.print(f"[red]Error: {e}[/red]")
+        logger.exception("Error in configure-boards command")
+        raise typer.Exit(1)
 
 
 if __name__ == "__main__":

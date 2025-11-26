@@ -162,11 +162,19 @@ class CompanyService(BaseService):
             .scalar()
         )
 
+        companies_with_board_info = (
+            self.db.query(func.count(Company.id))
+            .filter(Company.board_type.isnot(None))
+            .filter(Company.board_identifier.isnot(None))
+            .scalar()
+        )
+
         return {
             "total_companies": total_companies or 0,
             "total_jobs": total_jobs or 0,
             "active_jobs": active_jobs or 0,
             "companies_with_jobs": companies_with_jobs or 0,
+            "companies_with_board_info": companies_with_board_info or 0,
         }
 
     def get_company_by_id(self, company_id: int) -> Optional[Company]:
@@ -179,3 +187,56 @@ class CompanyService(BaseService):
             Company instance or None
         """
         return self.db.query(Company).filter(Company.id == company_id).first()
+
+    def get_scrapable_companies(self, limit: Optional[int] = None) -> list[Company]:
+        """Get companies that have board configuration.
+
+        Args:
+            limit: Maximum number of companies to return
+
+        Returns:
+            List of Company instances with board configuration
+        """
+        query = (
+            self.db.query(Company)
+            .filter(Company.board_type.isnot(None))
+            .filter(Company.board_identifier.isnot(None))
+            .order_by(Company.name)
+        )
+
+        if limit:
+            query = query.limit(limit)
+
+        return query.all()
+
+    def get_recently_scraped_companies(self, limit: int = 10) -> list[Company]:
+        """Get recently scraped companies.
+
+        Args:
+            limit: Maximum number of companies to return
+
+        Returns:
+            List of recently scraped Company instances
+        """
+        return (
+            self.db.query(Company)
+            .filter(Company.last_scraped_at.isnot(None))
+            .order_by(Company.last_scraped_at.desc())
+            .limit(limit)
+            .all()
+        )
+
+    def get_board_type_stats(self) -> dict:
+        """Get statistics by board type.
+
+        Returns:
+            Dictionary mapping board type to count
+        """
+        results = (
+            self.db.query(Company.board_type, func.count(Company.id))
+            .filter(Company.board_type.isnot(None))
+            .group_by(Company.board_type)
+            .all()
+        )
+
+        return {board_type: count for board_type, count in results}

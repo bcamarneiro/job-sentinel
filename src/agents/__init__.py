@@ -1,4 +1,4 @@
-"""Multi-agent system for job parsing and matching using LangGraph (Phase 2)."""
+"""Multi-agent system for job parsing and matching using LangGraph."""
 
 from src.agents.base import BaseAgent, LLMAgent
 from src.agents.company_intel import CompanyIntelligenceAgent, gather_company_intelligence

@@ -1,1 +1,1 @@
-"""Tests for multi-agent system (Phase 2)."""
+"""Tests for multi-agent system."""

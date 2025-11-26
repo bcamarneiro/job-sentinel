@@ -57,8 +57,6 @@ class WorkableScraper(BaseScraper):
                 if job_data:
                     jobs.append(job_data)
 
-                self._rate_limit()
-
         except Exception as e:
             logger.error(f"Error scraping Workable for {company_name}: {e}")
 

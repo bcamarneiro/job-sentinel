@@ -96,15 +96,21 @@ class JobData:
 class BaseScraper(ABC):
     """Base class for all job board scrapers."""
 
-    def __init__(self):
+    def __init__(self, timeout: float = 15.0):
+        """Initialize base scraper.
+
+        Args:
+            timeout: Request timeout in seconds (default: 15.0)
+        """
         self.client = httpx.Client(
             headers={
                 "User-Agent": settings.user_agent,
             },
-            timeout=30.0,
+            timeout=timeout,
             follow_redirects=True,
         )
         self.delay = settings.scrape_delay_seconds
+        self.timeout = timeout
 
     def __enter__(self):
         return self
