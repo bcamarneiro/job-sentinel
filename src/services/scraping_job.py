@@ -172,7 +172,7 @@ class ScrapingJob:
         for company_name, progress in self.progress.items():
             status_emoji = {
                 "pending": "⏳",
-                "config": "🔧",
+                "config": "🔍",
                 "fetch": "🌐",
                 "parse": "📄",
                 "save": "💾",

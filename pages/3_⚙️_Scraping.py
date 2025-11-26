@@ -126,8 +126,8 @@ with get_session() as db:
                             for company_name, progress in worker_companies:
                                 status_emoji = {
                                     "pending": "⏳",
-                                    "config": "🔧",
-                                    "fetch": "🌐",
+                                    "config": "🔍",  # Company discovery/board detection
+                                    "fetch": "🌐",   # Job scraping
                                     "parse": "📄",
                                     "save": "💾",
                                     "complete": "✅",
@@ -135,7 +135,14 @@ with get_session() as db:
                                     "skip": "⏭️"
                                 }.get(progress.status, "⏺️")
 
-                                log_line = f"{status_emoji} {company_name}"
+                                # Add phase indicator for active companies
+                                phase_prefix = ""
+                                if progress.status == "config":
+                                    phase_prefix = "[Discovery] "
+                                elif progress.status in ("fetch", "parse", "save"):
+                                    phase_prefix = "[Scraping] "
+
+                                log_line = f"{status_emoji} {phase_prefix}{company_name}"
 
                                 # Add details for active companies
                                 if progress.status not in ("complete", "error", "skip"):
@@ -166,13 +173,29 @@ with get_session() as db:
                             else:
                                 st.caption("🟢 Idle - waiting for work")
 
-                # Show summary stats
+                # Show summary stats with phase breakdown
                 completed_count = sum(1 for _, p in all_progress_items if p.status == "complete")
                 error_count = sum(1 for _, p in all_progress_items if p.status == "error")
                 skipped_count = sum(1 for _, p in all_progress_items if p.status == "skip")
-                active_count = sum(1 for _, p in all_progress_items if p.status in ("pending", "config", "fetch", "parse", "save"))
+                discovery_count = sum(1 for _, p in all_progress_items if p.status == "config")
+                scraping_count = sum(1 for _, p in all_progress_items if p.status in ("fetch", "parse", "save"))
+                pending_count = sum(1 for _, p in all_progress_items if p.status == "pending")
 
-                st.markdown(f"**Status:** ✅ {completed_count} completed • ⏭️ {skipped_count} skipped • ❌ {error_count} failed • 🔄 {active_count} active")
+                status_parts = []
+                if discovery_count > 0:
+                    status_parts.append(f"🔍 {discovery_count} discovering")
+                if scraping_count > 0:
+                    status_parts.append(f"🌐 {scraping_count} scraping")
+                if pending_count > 0:
+                    status_parts.append(f"⏳ {pending_count} pending")
+                if completed_count > 0:
+                    status_parts.append(f"✅ {completed_count} completed")
+                if skipped_count > 0:
+                    status_parts.append(f"⏭️ {skipped_count} skipped")
+                if error_count > 0:
+                    status_parts.append(f"❌ {error_count} failed")
+
+                st.markdown(f"**Status:** {' • '.join(status_parts)}")
 
         st.markdown("---")
 
