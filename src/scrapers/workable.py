@@ -59,6 +59,10 @@ class WorkableScraper(BaseScraper):
 
         except Exception as e:
             logger.error(f"Error scraping Workable for {company_name}: {e}")
+            # Re-raise HTTP errors to allow self-healing
+            import httpx
+            if isinstance(e, (httpx.HTTPStatusError, httpx.ConnectError, httpx.TimeoutException)):
+                raise
 
         return jobs
 

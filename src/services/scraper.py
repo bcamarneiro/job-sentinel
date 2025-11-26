@@ -5,6 +5,7 @@ from datetime import datetime
 from typing import Optional
 from urllib.parse import urlparse
 
+import httpx
 import requests
 
 from src.database.models import Company
@@ -180,15 +181,20 @@ class ScraperService(BaseService):
                 self._record_error(company, error_msg, error_type)
 
             return []
-        except requests.exceptions.HTTPError as e:
+        except (requests.exceptions.HTTPError, httpx.HTTPStatusError) as e:
             error_msg = str(e)
 
-            # Categorize HTTP errors
-            if e.response.status_code == 404:
+            # Categorize HTTP errors (handle both requests and httpx)
+            if isinstance(e, requests.exceptions.HTTPError):
+                status_code = e.response.status_code
+            else:  # httpx.HTTPStatusError
+                status_code = e.response.status_code
+
+            if status_code == 404:
                 error_type = "http_404"
-            elif e.response.status_code == 403:
+            elif status_code == 403:
                 error_type = "http_403"
-            elif e.response.status_code >= 500:
+            elif status_code >= 500:
                 error_type = "http_server_error"
             else:
                 error_type = "http_error"
@@ -198,8 +204,14 @@ class ScraperService(BaseService):
             if company:
                 self._record_error(company, error_msg, error_type, needs_url_fix=True)
 
+                # Attempt URL healing and retry for 404/403 errors
+                if error_type in ("http_404", "http_403"):
+                    healed_jobs = self._attempt_url_healing_and_retry(company, progress_callback)
+                    if healed_jobs:
+                        return healed_jobs
+
             return []
-        except requests.exceptions.Timeout as e:
+        except (requests.exceptions.Timeout, httpx.TimeoutException) as e:
             error_msg = f"Request timeout: {str(e)}"
             error_type = "timeout"
             logger.error(f"Timeout scraping {company_name}: {e}")
@@ -208,13 +220,18 @@ class ScraperService(BaseService):
                 self._record_error(company, error_msg, error_type)
 
             return []
-        except requests.exceptions.ConnectionError as e:
+        except (requests.exceptions.ConnectionError, httpx.ConnectError) as e:
             error_msg = f"Connection error: {str(e)}"
             error_type = "connection_error"
             logger.error(f"Connection error scraping {company_name}: {e}")
 
             if company:
                 self._record_error(company, error_msg, error_type, needs_url_fix=True)
+
+                # Attempt URL healing and retry for connection errors
+                healed_jobs = self._attempt_url_healing_and_retry(company, progress_callback)
+                if healed_jobs:
+                    return healed_jobs
 
             return []
         except Exception as e:
@@ -234,7 +251,7 @@ class ScraperService(BaseService):
         error_type: str,
         needs_url_fix: bool = False,
     ) -> None:
-        """Record scraping error in company record.
+        """Record scraping error in company record with retry on database locks.
 
         Args:
             company: Company database object
@@ -242,6 +259,8 @@ class ScraperService(BaseService):
             error_type: Type of error (http_404, timeout, etc.)
             needs_url_fix: Whether URL needs to be fixed
         """
+        import time
+
         company.last_error = error_msg[:1000]  # Truncate long errors
         company.last_error_at = datetime.utcnow()
         company.error_type = error_type
@@ -249,8 +268,108 @@ class ScraperService(BaseService):
         company.status = "error"
         company.scrape_fail_count += 1
 
+        # Retry flush on database locks
+        max_retries = 3
+        retry_delay = 0.1
+        for attempt in range(max_retries):
+            try:
+                self.db.flush()
+                logger.info(f"Recorded error for {company.name}: {error_type}")
+                break
+            except Exception as e:
+                if attempt < max_retries - 1 and "database is locked" in str(e).lower():
+                    logger.warning(f"Database locked, retrying... (attempt {attempt + 1}/{max_retries})")
+                    self.db.rollback()
+                    time.sleep(retry_delay)
+                    retry_delay *= 2
+                    # Re-apply changes after rollback
+                    company.last_error = error_msg[:1000]
+                    company.last_error_at = datetime.utcnow()
+                    company.error_type = error_type
+                    company.needs_url_fix = needs_url_fix
+                    company.status = "error"
+                    company.scrape_fail_count += 1
+                else:
+                    logger.error(f"Failed to record error after {max_retries} attempts: {e}")
+                    raise
+
+    def _attempt_url_healing_and_retry(
+        self, company: Company, progress_callback=None
+    ) -> list[JobData]:
+        """Attempt to heal company URL and retry scraping.
+
+        Args:
+            company: Company database object
+            progress_callback: Optional callback for progress updates
+
+        Returns:
+            List of JobData if healing and retry successful, empty list otherwise
+        """
+        def log_progress(stage: str, message: str, data: dict = None):
+            """Helper to log progress via callback and logger."""
+            logger.info(f"[{stage}] {message}")
+            if progress_callback:
+                progress_callback(stage, message, data or {})
+
+        log_progress("healing", f"🔄 Attempting URL healing for {company.name}...")
+
+        # Import URL healing service (lazy to avoid circular imports)
+        from src.services.url_healing import URLHealingService
+        healing_service = URLHealingService(self.db)
+
+        # Attempt to heal the URL
+        success, new_url = healing_service.heal_company_url(company)
+
+        if not success or not new_url:
+            log_progress("healing", f"❌ URL healing failed for {company.name}")
+            return []
+
+        log_progress("healing", f"✅ Healed URL: {new_url}")
+
+        # Re-detect board type with new URL
+        log_progress("config", f"🔍 Re-detecting board type for healed URL...")
+        board_detection_service = _get_board_detection_service(self.db)
+
+        # Clear old configuration to force re-detection
+        # CRITICAL: Update company.website to the healed URL so board detection uses it
+        company.website = new_url
+        company.board_type = None
+        company.board_identifier = None
         self.db.flush()
-        logger.info(f"Recorded error for {company.name}: {error_type}")
+
+        detection_success, detection_message = board_detection_service.detect_and_configure_company(company)
+
+        if not detection_success:
+            log_progress("config", f"❌ Board detection failed: {detection_message}")
+            return []
+
+        log_progress("config", f"✅ Re-configured: {company.board_type} ({company.board_identifier})")
+        self.db.commit()
+
+        # Retry scraping with new configuration
+        log_progress("fetch", f"🔄 Retrying scrape with healed configuration...")
+
+        try:
+            jobs = self.scrape_company(
+                company_name=company.name,
+                board_type=company.board_type,
+                board_identifier=company.board_identifier,
+                company=company,
+                progress_callback=progress_callback,
+            )
+
+            if jobs:
+                log_progress("complete", f"✅ Self-healing successful: {len(jobs)} jobs found", {
+                    "job_count": len(jobs),
+                    "auto_healed": True
+                })
+
+            return jobs
+
+        except Exception as e:
+            log_progress("error", f"❌ Retry after healing failed: {str(e)}")
+            logger.error(f"Retry after healing failed for {company.name}: {e}")
+            return []
 
     def detect_board_type(self, url: str) -> Optional[str]:
         """Detect job board type from URL.

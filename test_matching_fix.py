@@ -1,60 +1,50 @@
 #!/usr/bin/env python3
-"""Test the matching system with the updated SimpleMatcher."""
+"""Test the parallel matching implementation."""
 
-from src.database.session import get_session
-from src.database.models import JobPosting, UserProfile
+import logging
+from src.database import get_session
 from src.services.matching import MatchingService
 
-print("Testing SimpleMatcher with UserProfile database object...")
-print("=" * 60)
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+)
 
-with get_session() as db:
-    # Get user profile
-    profile = db.query(UserProfile).first()
-    if not profile:
-        print("❌ No user profile found in database!")
-        exit(1)
+def test_matching():
+    """Test matching with progress callback."""
+    print("=" * 80)
+    print("Testing parallel matching implementation")
+    print("=" * 80)
 
-    print(f"✅ Found user profile (ID: {profile.id})")
-    print(f"   Experience: {profile.experience_years} years")
-    print(f"   Skills: {profile.skills.get('technical', [])}")
-    print(f"   Desired roles: {profile.desired_roles.get('primary', [])}")
-    print()
+    with get_session() as db:
+        matching_service = MatchingService(db)
 
-    # Get a few test jobs
-    jobs = db.query(JobPosting).filter(JobPosting.status == "active").limit(5).all()
-    print(f"✅ Found {len(jobs)} test jobs")
-    print()
+        # Progress tracking
+        progress_data = {'current': 0, 'total': 0, 'matched': 0}
 
-    # Test matching
-    matching_service = MatchingService(db)
+        def progress_callback(current, total, job_title, matched, score):
+            """Track progress."""
+            progress_data['current'] = current
+            progress_data['total'] = total
+            if matched:
+                progress_data['matched'] += 1
 
-    print("Testing matching on sample jobs...")
-    print("-" * 60)
+            print(f"Progress: {current}/{total} - {job_title[:40]:40s} - "
+                  f"matched={matched}, score={score:.0f}")
 
-    for i, job in enumerate(jobs, 1):
-        print(f"\n{i}. {job.title}")
-        print(f"   Company: {job.company.name if job.company else 'Unknown'}")
-        print(f"   Location: {job.location}")
-        print(f"   Remote: {job.remote_policy}")
+        print("\nStarting matching (limit=10, batch_size=3)...\n")
 
-        try:
-            match_score = matching_service.match_job(job, profile)
+        matched_count = matching_service.match_unmatched_jobs(
+            limit=10,
+            progress_callback=progress_callback,
+            batch_size=3
+        )
 
-            if match_score:
-                print(f"   ✅ Match Score: {match_score.score}%")
-                if match_score.reasons:
-                    print(f"   Reasons: {match_score.reasons.get('skills_detail', 'N/A')}")
-                if match_score.missing_skills:
-                    matched = match_score.missing_skills.get('matched', [])
-                    print(f"   Matched skills: {', '.join(matched[:3]) if matched else 'None'}")
-            else:
-                print(f"   ❌ Score below threshold ({profile.preferences.get('min_match_score', 60)}%)")
+        print("\n" + "=" * 80)
+        print(f"✅ Matching complete!")
+        print(f"   Total processed: {progress_data['current']}")
+        print(f"   Jobs matched: {matched_count}")
+        print("=" * 80)
 
-        except Exception as e:
-            print(f"   ❌ Error: {e}")
-            import traceback
-            traceback.print_exc()
-
-    print("\n" + "=" * 60)
-    print("Test complete!")
+if __name__ == "__main__":
+    test_matching()

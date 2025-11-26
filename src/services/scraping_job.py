@@ -29,6 +29,7 @@ class ScrapingJobProgress:
     board_type: Optional[str] = None
     error_message: Optional[str] = None
     completed_at: Optional[datetime] = None
+    worker_id: Optional[int] = None  # Which worker processed this company
 
 
 @dataclass
@@ -62,6 +63,7 @@ class ScrapingJob:
     cancel_requested: bool = False
     max_workers: int = 5  # Number of concurrent workers
     active_workers: int = 0  # Current number of active workers
+    worker_assignments: dict[int, Optional[str]] = field(default_factory=dict)  # Worker ID -> current company name
     lock: threading.Lock = field(default_factory=threading.Lock)  # For thread-safe updates
 
     def __post_init__(self):
@@ -69,6 +71,10 @@ class ScrapingJob:
         self.total_companies = len(self.company_names)
         for company_name in self.company_names:
             self.progress[company_name] = ScrapingJobProgress(company_name=company_name)
+
+        # Initialize worker assignments (all idle initially)
+        for worker_id in range(self.max_workers):
+            self.worker_assignments[worker_id] = None
 
     def start(self):
         """Mark job as started."""
@@ -136,6 +142,19 @@ class ScrapingJob:
                 self.companies_completed += 1
 
             self.current_company_index += 1
+
+    def assign_worker(self, worker_id: int, company_name: str):
+        """Assign a company to a worker (thread-safe)."""
+        with self.lock:
+            self.worker_assignments[worker_id] = company_name
+            # Also set worker_id in progress so we can track which worker completed what
+            if company_name in self.progress:
+                self.progress[company_name].worker_id = worker_id
+
+    def unassign_worker(self, worker_id: int):
+        """Mark worker as idle (thread-safe)."""
+        with self.lock:
+            self.worker_assignments[worker_id] = None
 
     def get_progress_percentage(self) -> float:
         """Calculate overall progress percentage."""

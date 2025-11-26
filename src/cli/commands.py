@@ -8,6 +8,7 @@ from typing import List, Optional
 import typer
 from rich.console import Console
 from rich.table import Table
+from sqlalchemy import func
 
 from src.config import settings
 from src.database import Company, JobPosting, MatchScore, get_db, get_session, init_db
@@ -1058,6 +1059,104 @@ def configure_boards(
     except Exception as e:
         console.print(f"[red]Error: {e}[/red]")
         logger.exception("Error in configure-boards command")
+        raise typer.Exit(1)
+
+
+@app.command()
+def ats_stats(
+    limit: int = typer.Option(10, "--limit", "-n", help="Number of top platforms to show"),
+):
+    """Show statistics on detected ATS platforms (both supported and unsupported)."""
+    try:
+        with get_session() as db:
+            from collections import Counter
+            import re
+
+            # Get unsupported platform detections from last_error field
+            companies_with_detection = db.query(Company).filter(
+                Company.last_error.isnot(None),
+                Company.last_error.contains("[UNSUPPORTED_ATS:")
+            ).all()
+
+            # Count platforms
+            platform_counts = Counter()
+            company_examples = {}
+
+            for company in companies_with_detection:
+                # Extract platform name from last_error using regex
+                match = re.search(r'\[UNSUPPORTED_ATS:(\w+)\]', company.last_error)
+                if match:
+                    platform_name = match.group(1)
+                    platform_counts[platform_name] += 1
+
+                    # Store first example company for each platform
+                    if platform_name not in company_examples:
+                        company_examples[platform_name] = company.name
+
+            # Also show supported platforms in use
+            supported_platforms = db.query(Company.board_type, func.count(Company.id)).filter(
+                Company.board_type.isnot(None),
+                Company.board_type != "generic"
+            ).group_by(Company.board_type).all()
+
+            # Display results
+            console.print("\n[bold cyan]📊 ATS Platform Statistics (Last 30 Days)[/bold cyan]\n")
+
+            # Supported platforms table
+            if supported_platforms:
+                console.print("[bold green]✓ Supported Platforms:[/bold green]")
+                table = Table(show_header=True, header_style="bold magenta")
+                table.add_column("Platform", style="cyan", width=20)
+                table.add_column("Companies Using", justify="right", style="green")
+
+                for platform, count in sorted(supported_platforms, key=lambda x: x[1], reverse=True):
+                    table.add_row(platform, str(count))
+
+                console.print(table)
+                console.print()
+
+            # Unsupported platforms table
+            if platform_counts:
+                console.print("[bold yellow]⚠ Unsupported Platforms Detected:[/bold yellow]")
+                console.print("[dim](These companies are using LLM scraper as fallback)[/dim]\n")
+
+                table = Table(show_header=True, header_style="bold magenta")
+                table.add_column("Platform", style="yellow", width=20)
+                table.add_column("Detections", justify="right", style="cyan")
+                table.add_column("Example Company", style="dim")
+
+                for platform, count in platform_counts.most_common(limit):
+                    example = company_examples.get(platform, "")
+                    table.add_row(platform, str(count), example)
+
+                console.print(table)
+
+                # Summary
+                total_unsupported = sum(platform_counts.values())
+                unique_platforms = len(platform_counts)
+                console.print(f"\n[bold]Total unsupported detections:[/bold] {total_unsupported}")
+                console.print(f"[bold]Unique unsupported platforms:[/bold] {unique_platforms}")
+
+                # Recommendations
+                if platform_counts:
+                    top_platform = platform_counts.most_common(1)[0]
+                    console.print(f"\n[bold cyan]💡 Recommendation:[/bold cyan]")
+                    console.print(f"  Consider adding dedicated scraper for '{top_platform[0]}' ({top_platform[1]} detections)")
+            else:
+                console.print("[dim]No unsupported platforms detected in the last 30 days[/dim]")
+                console.print("[dim]All companies are using supported scrapers[/dim]")
+
+            # Show generic/LLM scraper usage
+            generic_count = db.query(func.count(Company.id)).filter(
+                Company.board_type == "generic"
+            ).scalar()
+
+            if generic_count > 0:
+                console.print(f"\n[bold]Companies using LLM scraper:[/bold] {generic_count}")
+
+    except Exception as e:
+        console.print(f"[red]Error: {e}[/red]")
+        logger.exception("Error in ats-stats command")
         raise typer.Exit(1)
 
 

@@ -3,7 +3,7 @@
 import streamlit as st
 import pandas as pd
 from sqlalchemy.orm import Session
-from src.database import get_db
+from src.database.session import get_session
 from src.database.models import Company, JobPosting
 from datetime import datetime
 
@@ -12,58 +12,56 @@ st.set_page_config(page_title="Companies", page_icon="🏢", layout="wide")
 st.title("🏢 Company Management")
 st.markdown("View, edit, and test company career page URLs")
 
-# Get database session
-db = next(get_db())
+# Fetch companies and calculate stats
+with get_session() as db:
+    companies = db.query(Company).order_by(Company.name).all()
 
-# Fetch companies
-companies = db.query(Company).order_by(Company.name).all()
+    if not companies:
+        st.warning("⚠️ No companies found in database.")
+        st.stop()
 
-if not companies:
-    st.warning("⚠️ No companies found in database.")
-    st.stop()
+    st.success(f"✓ **{len(companies)}** companies in database")
 
-st.success(f"✓ **{len(companies)}** companies in database")
+    # Calculate stats for each company
+    company_stats = []
+    for company in companies:
+        job_count = db.query(JobPosting).filter(JobPosting.company_id == company.id).count()
+        last_job = db.query(JobPosting).filter(JobPosting.company_id == company.id).order_by(JobPosting.last_seen_at.desc()).first()
 
-# Calculate stats for each company
-company_stats = []
-for company in companies:
-    job_count = db.query(JobPosting).filter(JobPosting.company_id == company.id).count()
-    last_job = db.query(JobPosting).filter(JobPosting.company_id == company.id).order_by(JobPosting.last_seen_at.desc()).first()
+        # Determine status
+        if not company.website:
+            status = "⊘ No URL"
+            status_color = "gray"
+        elif job_count > 0:
+            status = "✓ Working"
+            status_color = "green"
+        elif last_job:
+            status = "⚠️ No recent jobs"
+            status_color = "orange"
+        else:
+            status = "❌ Never scraped"
+            status_color = "red"
 
-    # Determine status
-    if not company.website:
-        status = "⊘ No URL"
-        status_color = "gray"
-    elif job_count > 0:
-        status = "✓ Working"
-        status_color = "green"
-    elif last_job:
-        status = "⚠️ No recent jobs"
-        status_color = "orange"
-    else:
-        status = "❌ Never scraped"
-        status_color = "red"
+        # Get scraper display
+        scraper_display = "Not set"
+        if company.board_type:
+            scraper_emoji = {
+                "greenhouse": "🌱",
+                "lever": "⚙️",
+                "workable": "💼",
+                "bamboohr": "🎋"
+            }.get(company.board_type, "🔧")
+            scraper_display = f"{scraper_emoji} {company.board_type.title()}"
 
-    # Get scraper display
-    scraper_display = "Not set"
-    if company.board_type:
-        scraper_emoji = {
-            "greenhouse": "🌱",
-            "lever": "⚙️",
-            "workable": "💼",
-            "bamboohr": "🎋"
-        }.get(company.board_type, "🔧")
-        scraper_display = f"{scraper_emoji} {company.board_type.title()}"
-
-    company_stats.append({
-        "Status": status,
-        "Company": company.name,
-        "Scraper": scraper_display,
-        "Website": company.website or "Not set",
-        "Jobs": job_count,
-        "Last Scrape": last_job.last_seen_at.strftime("%Y-%m-%d %H:%M") if last_job else "Never",
-        "ID": company.id
-    })
+        company_stats.append({
+            "Status": status,
+            "Company": company.name,
+            "Scraper": scraper_display,
+            "Website": company.website or "Not set",
+            "Jobs": job_count,
+            "Last Scrape": last_job.last_seen_at.strftime("%Y-%m-%d %H:%M") if last_job else "Never",
+            "ID": company.id
+        })
 
 df = pd.DataFrame(company_stats)
 
@@ -160,9 +158,12 @@ if selected_company:
                 test_scrape = st.form_submit_button("🧪 Test Scrape", use_container_width=True)
 
             if submitted:
-                # Update company
-                selected_company.website = new_url
-                db.commit()
+                # Update company with new database session
+                with get_session() as update_db:
+                    company_to_update = update_db.query(Company).filter(Company.id == selected_company.id).first()
+                    if company_to_update:
+                        company_to_update.website = new_url
+                        # Commit handled by context manager
                 st.success("✓ Company updated successfully!")
                 st.rerun()
 
@@ -189,15 +190,16 @@ if selected_company:
                         st.error(f"❌ Error: {str(e)}")
 
     with col2:
-        # Stats for this company
-        job_count = db.query(JobPosting).filter(JobPosting.company_id == selected_company.id).count()
-        st.metric("Total Jobs", job_count)
+        # Stats for this company - use new database session
+        with get_session() as stats_db:
+            job_count = stats_db.query(JobPosting).filter(JobPosting.company_id == selected_company.id).count()
+            st.metric("Total Jobs", job_count)
 
-        last_job = db.query(JobPosting).filter(JobPosting.company_id == selected_company.id).order_by(JobPosting.last_seen_at.desc()).first()
-        if last_job:
-            st.metric("Last Scrape", last_job.last_seen_at.strftime("%Y-%m-%d"))
-        else:
-            st.metric("Last Scrape", "Never")
+            last_job = stats_db.query(JobPosting).filter(JobPosting.company_id == selected_company.id).order_by(JobPosting.last_seen_at.desc()).first()
+            if last_job:
+                st.metric("Last Scrape", last_job.last_seen_at.strftime("%Y-%m-%d"))
+            else:
+                st.metric("Last Scrape", "Never")
 
         # Show scraper info
         if selected_company.board_type:
@@ -217,12 +219,13 @@ if selected_company:
         # Show recent jobs
         if job_count > 0:
             st.markdown("**Recent Jobs:**")
-            recent_jobs = db.query(JobPosting).filter(
-                JobPosting.company_id == selected_company.id
-            ).order_by(JobPosting.last_seen_at.desc()).limit(5).all()
+            with get_session() as jobs_db:
+                recent_jobs = jobs_db.query(JobPosting).filter(
+                    JobPosting.company_id == selected_company.id
+                ).order_by(JobPosting.last_seen_at.desc()).limit(5).all()
 
-            for job in recent_jobs:
-                st.write(f"• {job.title}")
+                for job in recent_jobs:
+                    st.write(f"• {job.title}")
 else:
     st.info("👆 Click on a row in the table above to view/edit company details")
 
@@ -246,20 +249,21 @@ with st.form(key="add_company"):
         if not new_company_name:
             st.error("❌ Company name is required")
         else:
-            # Check if company exists
-            existing = db.query(Company).filter(Company.name == new_company_name).first()
-            if existing:
-                st.error(f"❌ Company '{new_company_name}' already exists")
-            else:
-                new_company = Company(
-                    name=new_company_name,
-                    website=new_company_url or None,
-                    description=new_company_desc or None
-                )
-                db.add(new_company)
-                db.commit()
-                st.success(f"✓ Added '{new_company_name}' successfully!")
-                st.rerun()
+            # Check if company exists and add with new database session
+            with get_session() as add_db:
+                existing = add_db.query(Company).filter(Company.name == new_company_name).first()
+                if existing:
+                    st.error(f"❌ Company '{new_company_name}' already exists")
+                else:
+                    new_company = Company(
+                        name=new_company_name,
+                        website=new_company_url or None,
+                        description=new_company_desc or None
+                    )
+                    add_db.add(new_company)
+                    # Commit handled by context manager
+            st.success(f"✓ Added '{new_company_name}' successfully!")
+            st.rerun()
 
 # Bulk operations
 st.markdown("---")

@@ -2,6 +2,7 @@
 
 import streamlit as st
 import threading
+import queue
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from src.database.session import get_session
@@ -111,23 +112,25 @@ with get_session() as db:
                     # Populate each worker column in this row
                     for col_idx, worker_idx in enumerate(range(start_worker, end_worker)):
                         with worker_cols[col_idx]:
-                            st.markdown(f"**Worker {worker_idx + 1}**")
+                            # Get current assignment for this worker
+                            current_company = job.worker_assignments.get(worker_idx)
 
-                            # Get companies for this worker (round-robin distribution)
-                            worker_companies = []
-                            for i, (company_name, progress) in enumerate(all_progress_items):
-                                if i % workers_to_show == worker_idx:
-                                    worker_companies.append((company_name, progress))
+                            if current_company:
+                                st.markdown(f"**Worker {worker_idx + 1}** 🔄")
+                            else:
+                                st.markdown(f"**Worker {worker_idx + 1}**")
 
-                            # Build log for this worker - show only recent activity
+                            # Build log for this worker
                             active_log = []
                             completed_log = []
 
-                            for company_name, progress in worker_companies:
+                            # Show current assignment
+                            if current_company and current_company in job.progress:
+                                progress = job.progress[current_company]
                                 status_emoji = {
                                     "pending": "⏳",
-                                    "config": "🔍",  # Company discovery/board detection
-                                    "fetch": "🌐",   # Job scraping
+                                    "config": "🔍",
+                                    "fetch": "🌐",
                                     "parse": "📄",
                                     "save": "💾",
                                     "complete": "✅",
@@ -135,39 +138,48 @@ with get_session() as db:
                                     "skip": "⏭️"
                                 }.get(progress.status, "⏺️")
 
-                                # Add phase indicator for active companies
                                 phase_prefix = ""
                                 if progress.status == "config":
                                     phase_prefix = "[Discovery] "
                                 elif progress.status in ("fetch", "parse", "save"):
                                     phase_prefix = "[Scraping] "
 
-                                log_line = f"{status_emoji} {phase_prefix}{company_name}"
+                                log_line = f"{status_emoji} {phase_prefix}{current_company}"
+                                if progress.current_stage:
+                                    log_line += f"\n  ↳ {progress.current_stage}"
+                                active_log.append(log_line)
 
-                                # Add details for active companies
-                                if progress.status not in ("complete", "error", "skip"):
-                                    if progress.current_stage:
-                                        log_line += f"\n  ↳ {progress.current_stage}"
-                                    active_log.append(log_line)
-                                else:
-                                    # Completed/errored/skipped - show summary
-                                    if progress.status == "skip":
-                                        # Show skip reason (first 35 chars)
-                                        if progress.error_message:
-                                            log_line += f"\n  {progress.error_message[:35]}..."
+                            # Show recently completed items for this worker (last 3)
+                            # Only show items completed by THIS worker
+                            for company_name, progress in all_progress_items:
+                                if (progress.status in ("complete", "error", "skip") and
+                                    progress.completed_at and
+                                    progress.worker_id == worker_idx):  # Filter by worker
+                                    status_emoji = {
+                                        "complete": "✅",
+                                        "error": "❌",
+                                        "skip": "⏭️"
+                                    }.get(progress.status, "⏺️")
+
+                                    log_line = f"{status_emoji} {company_name}"
+                                    if progress.status == "skip" and progress.error_message:
+                                        log_line += f"\n  {progress.error_message[:35]}..."
                                     elif progress.jobs_found > 0:
                                         log_line += f" ({progress.jobs_found} jobs)"
                                     elif progress.error_message:
-                                        # Show first 40 chars of error
                                         error_short = progress.error_message[:40]
                                         log_line += f"\n  ⚠️ {error_short}..."
-                                    completed_log.append(log_line)
 
-                            # Show active work first, then recent completions (max 5)
-                            display_log = active_log + completed_log[-5:]
+                                    completed_log.append((progress.completed_at, log_line))
+
+                            # Sort by completion time and take last 3
+                            completed_log.sort(key=lambda x: x[0], reverse=True)
+                            recent_completed = [log for _, log in completed_log[:3]]
+
+                            # Show active work first, then recent completions
+                            display_log = active_log + recent_completed
 
                             if display_log:
-                                # Use st.code for better display with syntax highlighting disabled
                                 log_text = "\n".join(display_log)
                                 st.code(log_text, language=None)
                             else:
@@ -287,10 +299,13 @@ with get_session() as db:
             scraping_job = job_manager.create_job(job_name, company_ids, company_names, int(max_workers))
 
             # Define function to scrape a single company
-            def scrape_single_company(company_id: int, company_name: str, job: ScrapingJob, force: bool = False):
+            def scrape_single_company(company_id: int, company_name: str, job: ScrapingJob, worker_id: int, force: bool = False):
                 """Scrape a single company (runs in thread pool)."""
                 if job.cancel_requested:
                     return
+
+                # Assign this company to the worker
+                job.assign_worker(worker_id, company_name)
 
                 # Get fresh database session for this thread
                 with get_session() as worker_db:
@@ -360,27 +375,47 @@ with get_session() as db:
 
                     worker_db.commit()
 
-            # Define scraping worker function that manages the thread pool
+                # Unassign worker (mark as idle)
+                job.unassign_worker(worker_id)
+
+            # Define scraping worker function that uses a pull-based queue
             def scrape_worker(job: ScrapingJob):
-                """Background worker that performs parallel scraping using ThreadPoolExecutor."""
+                """Background worker that performs parallel scraping using a pull-based queue."""
                 job.start()
 
-                # Use ThreadPoolExecutor to scrape companies in parallel
-                with ThreadPoolExecutor(max_workers=job.max_workers) as executor:
-                    # Submit all companies to the pool
-                    futures = [
-                        executor.submit(scrape_single_company, company_id, company_name, job, force_scrape)
-                        for company_id, company_name in zip(job.company_ids, job.company_names)
-                    ]
+                # Create a queue with all companies to scrape
+                work_queue = queue.Queue()
+                for company_id, company_name in zip(job.company_ids, job.company_names):
+                    work_queue.put((company_id, company_name))
 
-                    # Wait for all to complete (or cancellation)
-                    for future in futures:
-                        if job.cancel_requested:
-                            # Cancel remaining futures
-                            for f in futures:
-                                f.cancel()
+                # Worker function that pulls from queue
+                def worker_thread(worker_id: int):
+                    """Worker thread that pulls jobs from the queue."""
+                    while not job.cancel_requested:
+                        try:
+                            # Get next company from queue (with timeout to check cancellation)
+                            company_id, company_name = work_queue.get(timeout=0.5)
+                        except queue.Empty:
+                            # Queue is empty, worker is done
                             break
-                        future.result()  # Wait for completion
+
+                        try:
+                            # Scrape this company
+                            scrape_single_company(company_id, company_name, job, worker_id, force_scrape)
+                        finally:
+                            # Mark task as done
+                            work_queue.task_done()
+
+                # Start worker threads
+                workers = []
+                for worker_id in range(job.max_workers):
+                    worker = threading.Thread(target=worker_thread, args=(worker_id,), daemon=True)
+                    worker.start()
+                    workers.append(worker)
+
+                # Wait for all workers to complete
+                for worker in workers:
+                    worker.join()
 
                 # Mark job as complete
                 if job.cancel_requested:

@@ -169,7 +169,7 @@ class BoardDetectionService(BaseService):
 
     def detect_from_page_content(
         self, html_content: str, url: str
-    ) -> Tuple[Optional[str], Optional[str]]:
+    ) -> Tuple[Optional[str], Optional[str], Optional[str]]:
         """Detect board type by analyzing page content.
 
         Args:
@@ -177,13 +177,15 @@ class BoardDetectionService(BaseService):
             url: Original URL for context
 
         Returns:
-            Tuple of (board_type, board_identifier) or (None, None)
+            Tuple of (board_type, board_identifier, unsupported_platform)
+            If unsupported_platform is set, it means we detected a platform not yet supported
         """
         try:
             soup = BeautifulSoup(html_content, "html.parser")
             text_lower = soup.get_text().lower()
+            html_lower = str(soup).lower()
 
-            # Check for board-specific indicators in HTML
+            # Check for board-specific indicators in HTML (SUPPORTED platforms)
             indicators = {
                 "greenhouse": [
                     "greenhouse.io",
@@ -217,28 +219,56 @@ class BoardDetectionService(BaseService):
                 ],
             }
 
+            # UNSUPPORTED platforms that we can detect but can't scrape yet
+            unsupported_indicators = {
+                "eightfold": [
+                    "eightfold.ai",
+                    "eightfoldai",
+                    "eightfold-ai",
+                    "careers.eightfold",
+                ],
+                "icims": ["icims.com", "icims talent platform", "icims applicant"],
+                "smartrecruiters": [
+                    "smartrecruiters.com",
+                    "careers.smartrecruiters",
+                ],
+                "jobvite": ["jobvite.com", "hire.jobvite"],
+                "taleo": ["taleo.net", "tbe.taleo.net", "oracle taleo"],
+                "breezy": ["breezy.hr", "breezyhq.com"],
+                "jazz": ["jazzhr.com", "jazz hr"],
+                "teamtailor": ["teamtailor.com"],
+                "polymer": ["polymersearch.com", "polymer"],
+            }
+
+            # First check for supported platforms
             for board_type, patterns in indicators.items():
                 if any(pattern in text_lower for pattern in patterns):
                     # Try to extract identifier from URL
                     _, identifier = self.detect_from_url(url)
-                    return board_type, identifier
+                    return board_type, identifier, None
 
-            # Check meta tags and scripts
+            # Check meta tags and scripts for supported platforms
             scripts = soup.find_all("script", src=True)
             for script in scripts:
                 src = script.get("src", "").lower()
                 if "greenhouse" in src:
-                    return "greenhouse", None
+                    return "greenhouse", None, None
                 elif "lever" in src:
-                    return "lever", None
+                    return "lever", None, None
                 elif "workable" in src:
-                    return "workable", None
+                    return "workable", None, None
 
-            return None, None
+            # Check for UNSUPPORTED platforms
+            for platform_name, patterns in unsupported_indicators.items():
+                if any(pattern in text_lower or pattern in html_lower for pattern in patterns):
+                    logger.info(f"🔍 Detected unsupported ATS platform: {platform_name}")
+                    return None, None, platform_name
+
+            return None, None, None
 
         except Exception as e:
             logger.error(f"Error analyzing page content: {e}")
-            return None, None
+            return None, None, None
 
     def try_common_patterns(
         self, company_name: str, domain: str
@@ -310,6 +340,23 @@ class BoardDetectionService(BaseService):
         )
 
         return patterns
+
+    def _track_unsupported_platform(self, company: Company, platform_name: str) -> None:
+        """Track detection of an unsupported ATS platform for statistics.
+
+        Args:
+            company: Company where unsupported platform was detected
+            platform_name: Name of the detected platform (e.g., "eightfold", "icims")
+        """
+        logger.info(
+            f"📊 Unsupported platform detected: {platform_name} for {company.name} "
+            f"(website: {company.website}) - using LLM scraper fallback"
+        )
+
+        # Store detection info in last_error field with special prefix for tracking
+        # This allows us to query for statistics without adding a new database field
+        company.last_error = f"[UNSUPPORTED_ATS:{platform_name}] Detected unsupported platform, using LLM scraper"
+        company.error_type = "unsupported_ats"
 
     def _validate_board_configuration(
         self, board_type: str, board_identifier: str, company_name: str
@@ -474,6 +521,13 @@ class BoardDetectionService(BaseService):
             board_type, board_identifier = self.detect_from_url(company.website)
 
             if board_type and board_identifier:
+                # Save the detected configuration immediately
+                # Even if validation fails, we want to save it so scraping can attempt
+                # and trigger self-healing if the URL is broken
+                company.board_type = board_type
+                company.board_identifier = board_identifier
+                self.db.flush()
+
                 # Validate the configuration by trying to scrape
                 is_valid, error = self._validate_board_configuration(
                     board_type, board_identifier, company.name
@@ -483,23 +537,45 @@ class BoardDetectionService(BaseService):
                     logger.info(
                         f"✓ Detected and validated {board_type} from existing URL: {company.website}"
                     )
-                    company.board_type = board_type
-                    company.board_identifier = board_identifier
-                    self.db.flush()
                     return True, f"Configured as {board_type}: {board_identifier}"
                 else:
                     logger.warning(
                         f"✗ Detected {board_type} but validation failed: {error}"
                     )
-                    # Don't save invalid configuration, continue trying other patterns
+                    logger.info(
+                        "Configuration saved anyway to allow self-healing to attempt URL recovery"
+                    )
+                    # Return success even if validation failed - let scraping + self-healing handle it
+                    return True, f"Configured as {board_type}: {board_identifier} (validation failed, may need healing)"
 
             # Try fetching the page to analyze content
             try:
                 response = requests.get(company.website, timeout=10)
                 if response.status_code == 200:
-                    board_type, board_identifier = self.detect_from_page_content(
+                    board_type, board_identifier, unsupported_platform = self.detect_from_page_content(
                         response.text, company.website
                     )
+
+                    # Handle unsupported platform detection
+                    if unsupported_platform:
+                        logger.info(
+                            f"📊 Detected unsupported ATS platform '{unsupported_platform}' for {company.name}"
+                        )
+                        # Track this for statistics
+                        self._track_unsupported_platform(company, unsupported_platform)
+
+                        # Use LLM scraper as fallback
+                        logger.info(f"🤖 Falling back to LLM scraper for {company.name}")
+                        company.board_type = "generic"
+                        # For generic scraper, use the full URL as the identifier
+                        company.board_identifier = company.website
+                        company.website = company.website  # Keep original URL
+                        self.db.flush()
+                        return (
+                            True,
+                            f"Configured as generic (LLM scraper) - detected {unsupported_platform}",
+                        )
+
                     if board_type:
                         # Validate before saving
                         final_identifier = board_identifier or company.name.lower().replace(" ", "")
@@ -522,11 +598,34 @@ class BoardDetectionService(BaseService):
                             logger.warning(
                                 f"✗ Detected {board_type} from content but validation failed: {error}"
                             )
+
+                    # If we successfully fetched the page but didn't detect any supported platform,
+                    # fall back to generic/LLM scraper instead of trying common patterns
+                    # (which might incorrectly detect platforms that don't actually exist)
+                    if not board_type and not unsupported_platform:
+                        logger.info(
+                            f"🤖 No supported platform detected from {company.website}, falling back to LLM scraper"
+                        )
+                        company.board_type = "generic"
+                        company.board_identifier = response.url  # Use final redirected URL
+                        company.website = response.url  # Update with final URL
+                        self.db.flush()
+                        return (
+                            True,
+                            f"Configured as generic (LLM scraper) - no supported platform detected",
+                        )
             except Exception as e:
                 logger.warning(f"Could not fetch existing URL: {e}")
 
-        # Try common patterns
-        patterns = self.try_common_patterns(company.name, company.domain)
+        # Try common patterns only if we don't have a working website URL
+        # (to avoid false positives from pattern matching)
+        if not company.website:
+            patterns = self.try_common_patterns(company.name, company.domain)
+        else:
+            logger.info(
+                f"Skipping common patterns since company.website is already set: {company.website}"
+            )
+            patterns = []
 
         for url, expected_board_type, expected_identifier in patterns:
             try:
@@ -540,10 +639,33 @@ class BoardDetectionService(BaseService):
                     )  # Use final URL after redirects
 
                     # If URL detection didn't work, analyze content
+                    unsupported_platform = None
                     if not board_type:
-                        board_type, board_identifier = self.detect_from_page_content(
+                        board_type, board_identifier, unsupported_platform = self.detect_from_page_content(
                             response.text, response.url
                         )
+
+                    # Handle unsupported platform detection
+                    if unsupported_platform:
+                        logger.info(
+                            f"📊 Detected unsupported ATS platform '{unsupported_platform}' for {company.name}"
+                        )
+                        # Track this for statistics
+                        self._track_unsupported_platform(company, unsupported_platform)
+
+                        # Use LLM scraper as fallback
+                        logger.info(f"🤖 Falling back to LLM scraper for {company.name}")
+                        company.board_type = "generic"
+                        # For generic scraper, use the full URL as the identifier
+                        company.board_identifier = response.url
+                        company.website = response.url  # Update with working URL
+                        company.status = "active"
+                        company.needs_url_fix = False
+                        self.db.flush()
+                        logger.info(
+                            f"✓ Configured {company.name} as generic (LLM scraper) - detected {unsupported_platform}"
+                        )
+                        return True, f"Configured as generic (LLM scraper) - detected {unsupported_platform}"
 
                     # If we detected a board type, validate it
                     if board_type:
@@ -621,6 +743,37 @@ class BoardDetectionService(BaseService):
             except Exception as e:
                 logger.debug(f"Error trying {url}: {e}")
                 continue
+
+        # Before final fallback, check if we found a working careers page
+        # but couldn't detect a supported platform - use LLM scraper
+        if company.website and company.website.startswith('http'):
+            try:
+                response = requests.get(company.website, timeout=10)
+                if response.status_code == 200:
+                    # Check if it looks like a job board
+                    from src.services.url_healing import URLHealingService
+                    url_healing = URLHealingService(self.db)
+
+                    if url_healing._looks_like_job_board(response.text, company.name):
+                        logger.info(
+                            f"🤖 Found job board but couldn't detect platform type - using LLM scraper for {company.name}"
+                        )
+                        # Track as unknown platform (best effort - don't fail if tracking fails)
+                        try:
+                            self._track_unsupported_platform(company, "unknown_custom")
+                        except Exception as track_error:
+                            logger.warning(f"Could not track unsupported platform: {track_error}")
+
+                        company.board_type = "generic"
+                        # For generic scraper, use the full URL as the identifier
+                        company.board_identifier = company.website
+                        company.status = "active"
+                        self.db.flush()
+                        return True, "Configured as generic (LLM scraper) - platform not detected"
+            except Exception as e:
+                logger.warning(f"Error checking website for LLM fallback: {e}")
+                import traceback
+                logger.warning(traceback.format_exc())
 
         # Final fallback: Use Brave Search to discover ATS platform
         logger.info(f"Common patterns exhausted, trying Brave Search for {company.name}")

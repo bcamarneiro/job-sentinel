@@ -2,6 +2,7 @@
 
 import streamlit as st
 import pandas as pd
+import threading
 from src.database.session import get_session
 from src.services.job import JobService
 from src.services.matching import MatchingService
@@ -11,6 +12,12 @@ st.set_page_config(page_title="Jobs", page_icon="📋", layout="wide")
 
 st.title("📋 Job Listings")
 st.markdown("Browse, filter, and match scraped jobs against your profile")
+
+# Initialize matching progress state
+if "matching_progress" not in st.session_state:
+    st.session_state.matching_progress = None
+if "matching_thread" not in st.session_state:
+    st.session_state.matching_thread = None
 
 # Get database session and services
 with get_session() as db:
@@ -68,16 +75,74 @@ with get_session() as db:
     st.sidebar.markdown("---")
     st.sidebar.subheader("⚡ Actions")
 
-    if st.sidebar.button("🎯 Match Unmatched Jobs", use_container_width=True):
-        with st.spinner("Matching unmatched jobs..."):
-            matched_count = matching_service.match_unmatched_jobs(limit=100)
-            if matched_count > 0:
-                st.sidebar.success(f"✓ Matched {matched_count} new jobs!")
-                st.rerun()
-            else:
-                st.sidebar.info("No new jobs matched above threshold")
+    # Show matching progress if active
+    if st.session_state.matching_progress:
+        progress = st.session_state.matching_progress
+        st.sidebar.markdown("### 🎯 Matching in Progress")
+        st.sidebar.progress(progress['current'] / progress['total'])
+        st.sidebar.caption(f"{progress['current']}/{progress['total']} jobs processed")
+        st.sidebar.caption(f"✅ {progress['matched']} matched")
+        st.sidebar.caption(f"Current: {progress['current_job'][:40]}...")
+
+        # Check if thread is done
+        if st.session_state.matching_thread and not st.session_state.matching_thread.is_alive():
+            st.session_state.matching_progress = None
+            st.session_state.matching_thread = None
+            st.rerun()
+
+    matching_in_progress = bool(st.session_state.matching_thread and st.session_state.matching_thread.is_alive())
+
+    if st.sidebar.button("🎯 Match Unmatched Jobs", use_container_width=True, disabled=matching_in_progress):
+        # Initialize progress
+        st.session_state.matching_progress = {
+            'current': 0,
+            'total': 100,
+            'matched': 0,
+            'current_job': 'Starting...'
+        }
+
+        def run_matching():
+            """Background thread for matching jobs."""
+            import logging
+            logger = logging.getLogger(__name__)
+
+            try:
+                logger.info("🚀 Background matching thread started")
+                with get_session() as thread_db:
+                    thread_matching_service = MatchingService(thread_db)
+
+                    def progress_callback(current, total, job_title, matched, score):
+                        """Update progress state."""
+                        logger.info(f"📊 Progress: {current}/{total} - {job_title} - matched={matched}, score={score}")
+                        st.session_state.matching_progress['current'] = current
+                        st.session_state.matching_progress['total'] = total
+                        st.session_state.matching_progress['current_job'] = job_title
+                        if matched:
+                            st.session_state.matching_progress['matched'] += 1
+
+                    logger.info("🎯 Calling match_unmatched_jobs...")
+                    result = thread_matching_service.match_unmatched_jobs(
+                        limit=100,
+                        progress_callback=progress_callback
+                    )
+                    logger.info(f"✅ Matching complete! Result: {result}")
+                    # Commit handled automatically by context manager
+            except Exception as e:
+                logger.error(f"❌ Error in background matching thread: {e}", exc_info=True)
+
+        # Start matching in background thread
+        thread = threading.Thread(target=run_matching, daemon=True)
+        st.session_state.matching_thread = thread
+        thread.start()
+        st.rerun()
 
     if st.sidebar.button("🔄 Refresh", use_container_width=True):
+        st.rerun()
+
+    # Auto-refresh while matching
+    if matching_in_progress:
+        import time
+        time.sleep(0.5)
         st.rerun()
 
     # Get matched jobs
