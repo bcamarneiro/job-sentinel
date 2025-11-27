@@ -209,18 +209,25 @@ job-sentinel/
 
 ### ⚙️ **Missing Tooling**
 
-1. **No Docker/Container Setup**
+**Status: 🎯 2/3 COMPLETED**
+
+1. **No Docker/Container Setup** - ⏳ **Pending**
    - Hard to reproduce environment
    - Ollama, Playwright, DB all need manual setup
 
-2. **No CI/CD**
-   - No GitHub Actions
-   - No automated testing
-   - No linting in CI
+2. **No CI/CD** - ✅ **Fixed**
+   - **Commit:** `707ad0f` - Add GitHub Actions CI/CD workflow
+   - **Features:** Multi-version testing (Python 3.11, 3.12, 3.13), linting, security scanning
+   - **Jobs:** Test, Lint (Black/Ruff/MyPy), Security (Bandit), Pre-commit validation
+   - **Run time:** ~5-7 minutes (parallel execution)
+   - **Documentation:** [docs/CI_CD.md](docs/CI_CD.md)
 
-3. **No Pre-commit Hooks**
-   - Black, Ruff, MyPy not enforced
-   - Type errors slip through
+3. **No Pre-commit Hooks** - ✅ **Fixed**
+   - **Commit:** `96326bc` - Add pre-commit hooks for code quality
+   - **Tools:** Black, Ruff, MyPy, Bandit, general hooks (trailing whitespace, EOF, YAML/JSON validation)
+   - **Features:** Auto-formatting, auto-fix linting, type checking, security scanning
+   - **Performance:** 2-5 seconds per commit
+   - **Documentation:** [docs/PRE_COMMIT.md](docs/PRE_COMMIT.md)
 
 ---
 
@@ -705,4 +712,3 @@ Job Sentinel is a **functional but growing system** that needs architectural cle
 4. 🔵 Prepare for scale
 
 The system is at a good point to invest in quality before adding more features.
-
