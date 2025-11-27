@@ -66,3 +66,4 @@ cache/
 
 # Migrations
 migrations_manual_backup/
+debug_*.txt
