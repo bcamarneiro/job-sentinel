@@ -1,0 +1,63 @@
+# Docker Compose configuration for Job Sentinel
+version: '3.8'
+
+services:
+  # Ollama LLM service
+  ollama:
+    image: ollama/ollama:latest
+    container_name: job-sentinel-ollama
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:11434/"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  # Job Sentinel application
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: job-sentinel-app
+    ports:
+      - "8501:8501"  # Streamlit UI
+    volumes:
+      - ./data:/app/data  # Persist database and logs
+      - ./src:/app/src    # Live code updates during development
+    environment:
+      - OLLAMA_BASE_URL=http://ollama:11434
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - DATABASE_URL=sqlite:///./data/job_sentinel.db
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - LOG_FILE=/app/data/job_intelligence.log
+    depends_on:
+      ollama:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Optional: Ollama model downloader (run once)
+  ollama-setup:
+    image: ollama/ollama:latest
+    container_name: job-sentinel-ollama-setup
+    volumes:
+      - ollama_data:/root/.ollama
+    depends_on:
+      ollama:
+        condition: service_healthy
+    entrypoint: /bin/sh
+    command:
+      - -c
+      - |
+        echo "Pulling required Ollama models..."
+        ollama pull llama3.1:8b
+        echo "Models ready!"
+    profiles:
+      - setup
+
+volumes:
+  ollama_data:
+    driver: local
