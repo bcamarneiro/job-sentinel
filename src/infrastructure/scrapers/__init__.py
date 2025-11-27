@@ -3,6 +3,7 @@
 from .ashby import AshbyScraper
 from .bamboohr import BambooHRScraper
 from .base import BaseScraper, JobData
+from .browser_pool import BrowserPool, get_browser_pool
 from .generic import GenericPlaywrightScraper
 from .greenhouse import GreenhouseScraper
 from .lever import LeverScraper
@@ -15,6 +16,8 @@ from .workable import WorkableScraper
 __all__ = [
     "BaseScraper",
     "JobData",
+    "BrowserPool",
+    "get_browser_pool",
     "AshbyScraper",
     "BambooHRScraper",
     "GenericPlaywrightScraper",

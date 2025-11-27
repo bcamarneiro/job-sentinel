@@ -10,9 +10,10 @@ from typing import Optional
 from urllib.parse import urljoin, urlparse
 
 from bs4 import BeautifulSoup
-from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeout
+from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
 from .base import BaseScraper, JobData
+from .browser_pool import get_browser_pool
 
 logger = logging.getLogger(__name__)
 
@@ -22,27 +23,20 @@ class GenericPlaywrightScraper(BaseScraper):
 
     def __init__(self):
         super().__init__()
-        self.playwright = None
-        self.browser = None
-        self.context = None
+        self._browser_pool = get_browser_pool()
+        self._context_manager = None
 
     def __enter__(self):
-        """Initialize Playwright browser."""
-        self.playwright = sync_playwright().start()
-        self.browser = self.playwright.chromium.launch(headless=True)
-        self.context = self.browser.new_context(
-            user_agent=self.client.headers.get("User-Agent", "Mozilla/5.0")
-        )
+        """Get browser context from pool."""
+        user_agent = self.client.headers.get("User-Agent", "Mozilla/5.0")
+        self._context_manager = self._browser_pool.get_context(user_agent=user_agent)
+        self.context = self._context_manager.__enter__()
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb):
-        """Clean up Playwright resources."""
-        if self.context:
-            self.context.close()
-        if self.browser:
-            self.browser.close()
-        if self.playwright:
-            self.playwright.stop()
+        """Return browser context to pool."""
+        if self._context_manager:
+            self._context_manager.__exit__(exc_type, exc_val, exc_tb)
         super().__exit__(exc_type, exc_val, exc_tb)
 
     def scrape_company(self, company_name: str, careers_url: str) -> list[JobData]:

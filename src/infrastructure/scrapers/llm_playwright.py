@@ -11,10 +11,10 @@ from urllib.parse import urljoin, urlparse
 
 import httpx
 from bs4 import BeautifulSoup
-from playwright.sync_api import sync_playwright
 
 from src.config import settings
 from .base import BaseScraper, JobData
+from .browser_pool import get_browser_pool
 
 logger = logging.getLogger(__name__)
 
@@ -30,9 +30,8 @@ class LLMPlaywrightScraper(BaseScraper):
             page_timeout: Page load timeout in seconds (default: 15.0)
         """
         super().__init__(timeout=page_timeout)
-        self.playwright = None
-        self.browser = None
-        self.context = None
+        self._browser_pool = get_browser_pool()
+        self._context_manager = None
         self.model = model
         self.page_timeout = int(page_timeout * 1000)  # Convert to milliseconds
 
@@ -43,23 +42,18 @@ class LLMPlaywrightScraper(BaseScraper):
         )
 
     def __enter__(self):
-        """Context manager entry."""
-        self.playwright = sync_playwright().start()
-        self.browser = self.playwright.chromium.launch(headless=True)
-        self.context = self.browser.new_context(
+        """Get browser context from pool."""
+        self._context_manager = self._browser_pool.get_context(
             viewport={"width": 1920, "height": 1080},
             user_agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36",
         )
+        self.context = self._context_manager.__enter__()
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb):
-        """Context manager exit."""
-        if self.context:
-            self.context.close()
-        if self.browser:
-            self.browser.close()
-        if self.playwright:
-            self.playwright.stop()
+        """Return browser context to pool."""
+        if self._context_manager:
+            self._context_manager.__exit__(exc_type, exc_val, exc_tb)
         if self.ollama_client:
             self.ollama_client.close()
         super().__exit__(exc_type, exc_val, exc_tb)
