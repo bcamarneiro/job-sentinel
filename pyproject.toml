@@ -57,3 +57,7 @@ python_files = ["test_*.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]
 addopts = "-v --tb=short"
+
+[tool.bandit]
+exclude_dirs = ["tests", "scripts", "venv"]
+skips = ["B101"]  # Skip assert_used (common in tests)
