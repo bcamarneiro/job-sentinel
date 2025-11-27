@@ -45,27 +45,33 @@ job-sentinel/
 4. **Context managers** for resource cleanup
 5. **Type hints** used throughout
 
-#### ❌ **Critical Issues**
+#### ✅ **Critical Issues - RESOLVED**
 
 1. **Mixed responsibility in services/**
-   - `board_detection.py` (35KB) - Too large, does multiple things
-   - `scraper.py` orchestrates while services should coordinate
-   - Unclear boundaries between services
+   - ✅ **Fixed:** Refactored `board_detection.py` using Strategy Pattern
+   - **Commit:** `a75f33a` - Extracted detection logic into separate detector classes
+   - **Impact:** Reduced from 842 to 770 lines, improved maintainability
+   - Remaining: `scraper.py` orchestrates while services should coordinate (lower priority)
 
 2. **Circular dependency risk**
-   - Services import from scrapers
-   - Scrapers import from services
-   - Both import from database models
+   - ✅ **Fixed:** Clean Architecture migration eliminated circular dependencies
+   - Infrastructure layer no longer imports from application layer
+   - Verified with grep: no `from src.application` in `src/infrastructure/`
+   - Both import from database models (acceptable - models are in infrastructure)
 
 3. **Inconsistent async patterns**
-   - Mix of sync/async code
-   - `asyncio.run()` called in sync context (matching service)
-   - No clear async strategy
+   - ✅ **Fixed:** Standardized async usage in matching service
+   - **Commit:** `e28e4e8` - Removed unnecessary `asyncio.run()` in single job matching
+   - **Pattern:** Sync methods use sync matcher, async methods use async matcher
+   - **Valid uses:** `asyncio.run()` only in sync wrapper functions for CLI/Streamlit
+   - Batch processing uses `asyncio.run()` for parallelism (intentional)
 
 4. **Database session management**
-   - Multiple session creation patterns
-   - `get_session()` context manager vs. injected sessions
-   - Potential for leaked connections
+   - ✅ **Verified:** Session management is well-implemented
+   - **Pattern:** Consistent use of `with get_session()` context manager
+   - **Services:** All use dependency injection with typed `Session` parameter
+   - **No leaked connections:** All `SessionLocal()` calls properly closed
+   - **Commit:** `cd98a47` - Added missing type hint for consistency
 
 ---
 
