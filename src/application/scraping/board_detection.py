@@ -10,6 +10,14 @@ from bs4 import BeautifulSoup
 
 from src.infrastructure.database.models import Company
 from src.core.interfaces.base_service import BaseService
+from .detectors import (
+    GreenhouseDetector,
+    LeverDetector,
+    WorkableDetector,
+    BambooHRDetector,
+    AshbyDetector,
+    RecruiteeDetector,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +45,16 @@ class BoardDetectionService(BaseService):
         """
         super().__init__(db)
 
+        # Initialize detection strategies
+        self.detectors = [
+            GreenhouseDetector(),
+            LeverDetector(),
+            WorkableDetector(),
+            BambooHRDetector(),
+            AshbyDetector(),
+            RecruiteeDetector(),
+        ]
+
     def _is_valid_identifier(self, identifier: Optional[str]) -> bool:
         """Check if an identifier is valid (not an error page pattern).
 
@@ -62,7 +80,7 @@ class BoardDetectionService(BaseService):
         return True
 
     def detect_from_url(self, url: str) -> Tuple[Optional[str], Optional[str]]:
-        """Detect board type and identifier from a URL.
+        """Detect board type and identifier from a URL using strategy pattern.
 
         Args:
             url: URL to analyze
@@ -70,100 +88,10 @@ class BoardDetectionService(BaseService):
         Returns:
             Tuple of (board_type, board_identifier) or (None, None)
         """
-        url_lower = url.lower()
-        parsed = urlparse(url)
-
-        # Greenhouse detection
-        if "greenhouse.io" in url_lower:
-            if "boards.greenhouse.io" in parsed.netloc:
-                # https://boards.greenhouse.io/company
-                parts = parsed.path.split("/")
-                identifier = parts[1] if len(parts) > 1 else None
-            else:
-                # https://company.greenhouse.io
-                identifier = parsed.netloc.split(".")[0]
-
-            # Validate identifier
-            if not self._is_valid_identifier(identifier):
-                logger.warning(f"Invalid Greenhouse identifier detected: {identifier}")
-                return None, None
-
-            return "greenhouse", identifier
-
-        # Lever detection
-        if "lever.co" in url_lower:
-            if "jobs.lever.co" in parsed.netloc:
-                # https://jobs.lever.co/company
-                parts = parsed.path.split("/")
-                identifier = parts[1] if len(parts) > 1 else None
-            else:
-                # https://company.lever.co
-                identifier = parsed.netloc.split(".")[0]
-
-            # Validate identifier
-            if not self._is_valid_identifier(identifier):
-                logger.warning(f"Invalid Lever identifier detected: {identifier}")
-                return None, None
-
-            return "lever", identifier
-
-        # Workable detection
-        if "workable.com" in url_lower:
-            if "apply.workable.com" in parsed.netloc:
-                # https://apply.workable.com/company
-                parts = parsed.path.split("/")
-                identifier = parts[1] if len(parts) > 1 else None
-            else:
-                # https://company.workable.com
-                identifier = parsed.netloc.split(".")[0]
-
-            # Validate identifier - this prevents the "oops" bug
-            if not self._is_valid_identifier(identifier):
-                logger.warning(f"Invalid Workable identifier detected: {identifier} (likely error page)")
-                return None, None
-
-            return "workable", identifier
-
-        # BambooHR detection
-        if "bamboohr.com" in url_lower:
-            # https://company.bamboohr.com/careers
-            identifier = parsed.netloc.split(".")[0]
-
-            # Validate identifier
-            if not self._is_valid_identifier(identifier):
-                logger.warning(f"Invalid BambooHR identifier detected: {identifier}")
-                return None, None
-
-            return "bamboohr", identifier
-
-        # Ashby detection
-        if "ashbyhq.com" in url_lower:
-            if "jobs.ashbyhq.com" in parsed.netloc:
-                # https://jobs.ashbyhq.com/company
-                parts = parsed.path.split("/")
-                identifier = parts[1] if len(parts) > 1 else None
-            else:
-                # https://company.ashbyhq.com
-                identifier = parsed.netloc.split(".")[0]
-
-            # Validate identifier
-            if not self._is_valid_identifier(identifier):
-                logger.warning(f"Invalid Ashby identifier detected: {identifier}")
-                return None, None
-
-            return "ashby", identifier
-
-        # Recruitee detection
-        if "recruitee.com" in url_lower:
-            # https://company.recruitee.com
-            identifier = parsed.netloc.split(".")[0]
-
-            # Validate identifier
-            if not self._is_valid_identifier(identifier):
-                logger.warning(f"Invalid Recruitee identifier detected: {identifier}")
-                return None, None
-
-            return "recruitee", identifier
+        for detector in self.detectors:
+            board_type, identifier = detector.detect(url)
+            if board_type and identifier:
+                return board_type, identifier
 
         return None, None
 
