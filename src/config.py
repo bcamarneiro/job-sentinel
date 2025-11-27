@@ -45,6 +45,10 @@ class Settings(BaseSettings):
     # Logging
     log_level: str = Field(default="INFO")
     log_file: str = Field(default="data/job_intelligence.log")
+    log_max_bytes: int = Field(default=10 * 1024 * 1024)  # 10MB
+    log_backup_count: int = Field(default=5)
+    log_to_console: bool = Field(default=True)
+    log_to_file: bool = Field(default=True)
 
     @property
     def project_root(self) -> Path:

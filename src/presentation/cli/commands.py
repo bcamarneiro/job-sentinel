@@ -23,16 +23,13 @@ from src.infrastructure.scrapers import (
     WorkableScraper,
 )
 from src.services import CompanyService, JobService, MatchingService, ScraperService
+from src.utils.logging_config import get_logger
 
 app = typer.Typer(help="Job Intelligence System - Find and match job opportunities")
 console = Console()
 
-# Setup logging
-logging.basicConfig(
-    level=getattr(logging, settings.log_level),
-    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-)
-logger = logging.getLogger(__name__)
+# Setup logging with rotation
+logger = get_logger(__name__)
 
 
 @app.command()
