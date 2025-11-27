@@ -5,6 +5,7 @@ import logging
 from typing import Optional
 
 from sqlalchemy import func
+from sqlalchemy.orm import Session
 
 from src.config import settings
 from src.infrastructure.database.models import JobPosting, MatchScore, UserProfile
@@ -17,7 +18,7 @@ logger = logging.getLogger(__name__)
 class MatchingService(BaseService):
     """Service for LLM-powered job matching operations."""
 
-    def __init__(self, db):
+    def __init__(self, db: Session):
         """Initialize matching service.
 
         Args:
