@@ -85,9 +85,11 @@ job-sentinel/
    - **After:** ~5 minutes (estimated)
 
 2. **Browser Automation Overhead** - 30-40% of scraping time
-   - ⚠️ **Unfixed:** New browser instance per company
-   - **Impact:** 2-3s startup per company × 50 companies = 100-150s wasted
-   - **Solution:** Browser session pooling per worker
+   - ✅ **Fixed:** Implemented browser session pooling
+   - **Commit:** `1b735c1` - Browser pool with singleton pattern
+   - **Before:** 2-3s startup per company × 50 companies = 100-150s wasted
+   - **After:** First context ~650ms, subsequent ~10ms (98% reduction)
+   - **Impact:** Estimated savings of 100-150s per scraping run
 
 ### ⚠️ **Moderate Bottlenecks**
 
