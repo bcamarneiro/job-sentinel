@@ -47,8 +47,8 @@ class MatchingService(BaseService):
                 logger.warning("No user profile found, cannot match jobs")
                 return None
 
-        # Use async LLM matching
-        match_result = asyncio.run(self.matcher_service.match_job_async(job))
+        # Use LLM matching (sync version)
+        match_result = self.matcher_service.match_job(job)
 
         # Use profile's min_match_score from preferences dict, fallback to settings
         min_score = user_profile.preferences.get("min_match_score", settings.min_match_score)
