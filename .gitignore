@@ -57,9 +57,12 @@ Thumbs.db
 data/
 !data/.gitkeep
 scraped_data/
-cache/
 profile.json
 data/profile.json
+
+# Runtime cache directories (but allow infrastructure cache code)
+cache/
+!src/infrastructure/cache/
 
 # Migrations
 migrations_manual_backup/

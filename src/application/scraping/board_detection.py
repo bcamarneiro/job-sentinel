@@ -1,22 +1,22 @@
 """Board detection service for identifying job board platforms from URLs."""
 
 import logging
-import re
 from typing import Optional, Tuple
-from urllib.parse import urlparse
 
 import requests
 from bs4 import BeautifulSoup
 
-from src.infrastructure.database.models import Company
 from src.core.interfaces.base_service import BaseService
+from src.infrastructure.cache import BoardDetectionCache
+from src.infrastructure.database.models import Company
+
 from .detectors import (
+    AshbyDetector,
+    BambooHRDetector,
     GreenhouseDetector,
     LeverDetector,
-    WorkableDetector,
-    BambooHRDetector,
-    AshbyDetector,
     RecruiteeDetector,
+    WorkableDetector,
 )
 
 logger = logging.getLogger(__name__)
@@ -37,11 +37,12 @@ class BoardDetectionService(BaseService):
         "maintenance",
     }
 
-    def __init__(self, db):
+    def __init__(self, db, cache_ttl_seconds: int = 86400):
         """Initialize board detection service.
 
         Args:
             db: Database session
+            cache_ttl_seconds: Cache TTL in seconds (default: 24 hours)
         """
         super().__init__(db)
 
@@ -54,6 +55,9 @@ class BoardDetectionService(BaseService):
             AshbyDetector(),
             RecruiteeDetector(),
         ]
+
+        # Initialize cache
+        self.cache = BoardDetectionCache(ttl_seconds=cache_ttl_seconds)
 
     def _is_valid_identifier(self, identifier: Optional[str]) -> bool:
         """Check if an identifier is valid (not an error page pattern).
@@ -82,17 +86,32 @@ class BoardDetectionService(BaseService):
     def detect_from_url(self, url: str) -> Tuple[Optional[str], Optional[str]]:
         """Detect board type and identifier from a URL using strategy pattern.
 
+        This method uses caching to avoid redundant detection for the same URL.
+        Cache entries expire after the configured TTL (default: 24 hours).
+
         Args:
             url: URL to analyze
 
         Returns:
             Tuple of (board_type, board_identifier) or (None, None)
         """
+        # Check cache first
+        cached_result = self.cache.get(url)
+        if cached_result is not None:
+            logger.debug(f"Cache hit for URL: {url}")
+            return cached_result
+
+        # Cache miss - perform detection
+        logger.debug(f"Cache miss for URL: {url}")
         for detector in self.detectors:
             board_type, identifier = detector.detect(url)
             if board_type and identifier:
+                # Cache the result
+                self.cache.set(url, board_type, identifier)
                 return board_type, identifier
 
+        # Cache negative result (no board detected)
+        self.cache.set(url, None, None)
         return None, None
 
     def detect_from_page_content(
@@ -131,19 +150,19 @@ class BoardDetectionService(BaseService):
                     "workable.com",
                     "apply.workable.com",
                     "workable job board",
-                    'data-workable',
+                    "data-workable",
                 ],
                 "bamboohr": ["bamboohr.com", "bamboohr job board", 'class="bamboo'],
                 "ashby": [
                     "ashbyhq.com",
                     "jobs.ashbyhq.com",
                     "ashby job board",
-                    'data-ashby',
+                    "data-ashby",
                 ],
                 "recruitee": [
                     "recruitee.com",
                     "recruitee job board",
-                    'data-recruitee',
+                    "data-recruitee",
                 ],
             }
 
@@ -198,9 +217,7 @@ class BoardDetectionService(BaseService):
             logger.error(f"Error analyzing page content: {e}")
             return None, None, None
 
-    def try_common_patterns(
-        self, company_name: str, domain: str
-    ) -> list[Tuple[str, str, str]]:
+    def try_common_patterns(self, company_name: str, domain: str) -> list[Tuple[str, str, str]]:
         """Generate common careers page URL patterns to try.
 
         Args:
@@ -283,7 +300,9 @@ class BoardDetectionService(BaseService):
 
         # Store detection info in last_error field with special prefix for tracking
         # This allows us to query for statistics without adding a new database field
-        company.last_error = f"[UNSUPPORTED_ATS:{platform_name}] Detected unsupported platform, using LLM scraper"
+        company.last_error = (
+            f"[UNSUPPORTED_ATS:{platform_name}] Detected unsupported platform, using LLM scraper"
+        )
         company.error_type = "unsupported_ats"
 
     def _validate_board_configuration(
@@ -301,12 +320,12 @@ class BoardDetectionService(BaseService):
         """
         try:
             from src.infrastructure.scrapers import (
+                AshbyScraper,
+                BambooHRScraper,
                 GreenhouseScraper,
                 LeverScraper,
-                WorkableScraper,
-                BambooHRScraper,
-                AshbyScraper,
                 RecruiteeScraper,
+                WorkableScraper,
             )
 
             scraper_map = {
@@ -328,9 +347,7 @@ class BoardDetectionService(BaseService):
 
             # Valid if we found at least one job
             if jobs and len(jobs) > 0:
-                logger.info(
-                    f"✓ Validated {board_type} configuration: found {len(jobs)} jobs"
-                )
+                logger.info(f"✓ Validated {board_type} configuration: found {len(jobs)} jobs")
                 return True, None
             else:
                 return False, f"No jobs found at {board_type} board (might be error page)"
@@ -362,13 +379,13 @@ class BoardDetectionService(BaseService):
             # Call Brave Search MCP
             try:
                 # Import the MCP function
-                import sys
                 import inspect
+                import sys
 
                 # Get the brave_web_search function from available tools
                 brave_search_func = None
-                for name, obj in inspect.getmembers(sys.modules.get('__main__', {})):
-                    if name == 'mcp__brave_search__brave_web_search':
+                for name, obj in inspect.getmembers(sys.modules.get("__main__", {})):
+                    if name == "mcp__brave_search__brave_web_search":
                         brave_search_func = obj
                         break
 
@@ -390,12 +407,12 @@ class BoardDetectionService(BaseService):
                     return None
 
                 # Parse results looking for ATS platform URLs
-                web_results = results.get('web', {}).get('results', [])
+                web_results = results.get("web", {}).get("results", [])
 
                 for result in web_results:
-                    url = result.get('url', '')
-                    title = result.get('title', '')
-                    description = result.get('description', '')
+                    url = result.get("url", "")
+                    title = result.get("title", "")
+                    description = result.get("description", "")
 
                     # Try to detect ATS platform from URL
                     board_type, board_identifier = self.detect_from_url(url)
@@ -406,7 +423,14 @@ class BoardDetectionService(BaseService):
 
                     # Also check title and description for ATS mentions
                     combined_text = f"{title} {description}".lower()
-                    for platform in ['greenhouse', 'lever', 'workable', 'bamboohr', 'ashby', 'recruitee']:
+                    for platform in [
+                        "greenhouse",
+                        "lever",
+                        "workable",
+                        "bamboohr",
+                        "ashby",
+                        "recruitee",
+                    ]:
                         if platform in combined_text and platform in url.lower():
                             # Extract identifier from URL
                             _, identifier = self.detect_from_url(url)
@@ -428,9 +452,7 @@ class BoardDetectionService(BaseService):
             logger.debug(f"Error in Brave Search integration: {e}")
             return None
 
-    def detect_and_configure_company(
-        self, company: Company
-    ) -> Tuple[bool, Optional[str]]:
+    def detect_and_configure_company(self, company: Company) -> Tuple[bool, Optional[str]]:
         """Detect board configuration for a company and update the database.
 
         Args:
@@ -467,21 +489,22 @@ class BoardDetectionService(BaseService):
                     )
                     return True, f"Configured as {board_type}: {board_identifier}"
                 else:
-                    logger.warning(
-                        f"✗ Detected {board_type} but validation failed: {error}"
-                    )
+                    logger.warning(f"✗ Detected {board_type} but validation failed: {error}")
                     logger.info(
                         "Configuration saved anyway to allow self-healing to attempt URL recovery"
                     )
                     # Return success even if validation failed - let scraping + self-healing handle it
-                    return True, f"Configured as {board_type}: {board_identifier} (validation failed, may need healing)"
+                    return (
+                        True,
+                        f"Configured as {board_type}: {board_identifier} (validation failed, may need healing)",
+                    )
 
             # Try fetching the page to analyze content
             try:
                 response = requests.get(company.website, timeout=10)
                 if response.status_code == 200:
-                    board_type, board_identifier, unsupported_platform = self.detect_from_page_content(
-                        response.text, company.website
+                    board_type, board_identifier, unsupported_platform = (
+                        self.detect_from_page_content(response.text, company.website)
                     )
 
                     # Handle unsupported platform detection
@@ -540,7 +563,7 @@ class BoardDetectionService(BaseService):
                         self.db.flush()
                         return (
                             True,
-                            f"Configured as generic (LLM scraper) - no supported platform detected",
+                            "Configured as generic (LLM scraper) - no supported platform detected",
                         )
             except Exception as e:
                 logger.warning(f"Could not fetch existing URL: {e}")
@@ -569,8 +592,8 @@ class BoardDetectionService(BaseService):
                     # If URL detection didn't work, analyze content
                     unsupported_platform = None
                     if not board_type:
-                        board_type, board_identifier, unsupported_platform = self.detect_from_page_content(
-                            response.text, response.url
+                        board_type, board_identifier, unsupported_platform = (
+                            self.detect_from_page_content(response.text, response.url)
                         )
 
                     # Handle unsupported platform detection
@@ -593,7 +616,10 @@ class BoardDetectionService(BaseService):
                         logger.info(
                             f"✓ Configured {company.name} as generic (LLM scraper) - detected {unsupported_platform}"
                         )
-                        return True, f"Configured as generic (LLM scraper) - detected {unsupported_platform}"
+                        return (
+                            True,
+                            f"Configured as generic (LLM scraper) - detected {unsupported_platform}",
+                        )
 
                     # If we detected a board type, validate it
                     if board_type:
@@ -674,12 +700,13 @@ class BoardDetectionService(BaseService):
 
         # Before final fallback, check if we found a working careers page
         # but couldn't detect a supported platform - use LLM scraper
-        if company.website and company.website.startswith('http'):
+        if company.website and company.website.startswith("http"):
             try:
                 response = requests.get(company.website, timeout=10)
                 if response.status_code == 200:
                     # Check if it looks like a job board
                     from src.application.discovery.url_healing import URLHealingService
+
                     url_healing = URLHealingService(self.db)
 
                     if url_healing._looks_like_job_board(response.text, company.name):
@@ -701,6 +728,7 @@ class BoardDetectionService(BaseService):
             except Exception as e:
                 logger.warning(f"Error checking website for LLM fallback: {e}")
                 import traceback
+
                 logger.warning(traceback.format_exc())
 
         # Final fallback: Use Brave Search to discover ATS platform
@@ -726,15 +754,11 @@ class BoardDetectionService(BaseService):
                 )
                 return True, f"Found via Brave Search: {board_type}: {board_identifier}"
             else:
-                logger.warning(
-                    f"✗ Brave Search result validation failed: {error}"
-                )
+                logger.warning(f"✗ Brave Search result validation failed: {error}")
 
         return False, "Could not detect board configuration"
 
-    def batch_configure_companies(
-        self, companies: list[Company], max_attempts: int = 50
-    ) -> dict:
+    def batch_configure_companies(self, companies: list[Company], max_attempts: int = 50) -> dict:
         """Auto-configure board settings for multiple companies.
 
         Args:
@@ -748,9 +772,7 @@ class BoardDetectionService(BaseService):
         failed = []
 
         for i, company in enumerate(companies[:max_attempts]):
-            logger.info(
-                f"Configuration attempt {i+1}/{max_attempts}: {company.name}"
-            )
+            logger.info(f"Configuration attempt {i+1}/{max_attempts}: {company.name}")
 
             success, message = self.detect_and_configure_company(company)
 
