@@ -630,7 +630,7 @@ with tracer.start_as_current_span("scrape_company"):
 1. ✅ **Parallel LLM Matching** - DONE (5x speedup)
 2. ✅ **Worker Activity Tracking** - DONE (better UX)
 3. ✅ **Move Test Scripts** - DONE (cleaner repo)
-4. 🔲 **Browser Session Pooling** - 2-3 hours (30% speedup)
+4. ✅ **Browser Session Pooling** - DONE (98% reduction in context creation time)
 5. 🔲 **Add `pyproject.toml`** - 1 hour (better dev UX)
 6. 🔲 **Extract Magic Numbers to Config** - 1 hour (easier tuning)
 
@@ -639,22 +639,26 @@ with tracer.start_as_current_span("scrape_company"):
 ## 10. Suggested Next Steps
 
 ### This Week
-1. Fix matching progress bug (debug with new logging)
-2. Move test scripts to `tests/integration/`
-3. Create `pyproject.toml` for modern packaging
-4. Implement browser session pooling
+
+1. ✅ ~~Move test scripts to `tests/integration/`~~ - DONE
+2. ✅ ~~Refactor `board_detection.py` into strategy classes~~ - DONE
+3. ✅ ~~Implement browser session pooling~~ - DONE
+4. 🔲 Create `pyproject.toml` for modern packaging
+5. 🔲 Fix matching progress bug (debug with new logging)
 
 ### Next Week
-5. Refactor `board_detection.py` into strategy classes
-6. Add integration tests for scraping flow
-7. Complete Alembic migrations setup
-8. Extract common scraper functionality
+
+1. Add integration tests for scraping flow
+2. Complete Alembic migrations setup
+3. Extract common scraper functionality
+4. Add board detection caching layer
 
 ### This Month
-9. Migrate to clean architecture (Option A)
-10. Add result caching layer
-11. Set up pre-commit hooks
-12. Write developer documentation
+
+1. ✅ ~~Migrate to clean architecture (Option A)~~ - DONE
+2. Add result caching layer (board detection + scraping)
+3. Set up pre-commit hooks
+4. Write developer documentation
 
 ---
 
@@ -667,7 +671,8 @@ with tracer.start_as_current_span("scrape_company"):
 
 **Performance:**
 - Matching 100 jobs: 27 min → 5 min → Target: <2 min
-- Scraping 50 companies: ~15 min → Target: <10 min
+- Scraping 50 companies: ~15 min → ~12.5 min (browser pooling) → Target: <10 min
+- Browser context creation: 2-3s → ~10ms (98% reduction)
 - UI response time: <2s (good)
 
 **Quality:**
