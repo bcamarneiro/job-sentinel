@@ -1,8 +1,8 @@
 """Tests for Coordinator Agent."""
 
 import pytest
-from src.agents.coordinator import CoordinatorAgent
-from src.agents.state import AgentState
+from src.infrastructure.llm.agents.coordinator import CoordinatorAgent
+from src.infrastructure.llm.agents.state import AgentState
 
 
 class TestCoordinatorAgent:

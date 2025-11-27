@@ -1,8 +1,8 @@
 """Tests for Matcher Agent."""
 
 import pytest
-from src.agents.matcher import MatcherAgent
-from src.agents.state import AgentState
+from src.infrastructure.llm.agents.matcher import MatcherAgent
+from src.infrastructure.llm.agents.state import AgentState
 
 
 class TestMatcherAgent:

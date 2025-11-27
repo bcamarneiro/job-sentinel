@@ -2,8 +2,8 @@
 
 import pytest
 
-from src.agents.company_intel import CompanyIntelligenceAgent
-from src.agents.state import AgentState
+from src.infrastructure.llm.agents.company_intel import CompanyIntelligenceAgent
+from src.infrastructure.llm.agents.state import AgentState
 
 
 @pytest.mark.asyncio

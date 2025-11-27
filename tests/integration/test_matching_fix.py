@@ -2,8 +2,8 @@
 """Test the parallel matching implementation."""
 
 import logging
-from src.database import get_session
-from src.services.matching import MatchingService
+from src.infrastructure.database import get_session
+from src.application.matching.service import MatchingService
 
 logging.basicConfig(
     level=logging.INFO,

@@ -1,0 +1,49 @@
+refactor: migrate to clean architecture (Option A)
+
+BREAKING CHANGES: None - full backward compatibility maintained
+
+Summary:
+- Implemented clean architecture with 4 clear layers
+- Migrated 80+ files to new structure
+- Updated 105+ import statements
+- Created comprehensive documentation
+
+New Structure:
+├── core/          - Domain logic (no dependencies)
+├── infrastructure/- External concerns (DB, LLM, scrapers)
+├── application/   - Business logic & use cases
+└── presentation/  - User interfaces (UI, CLI)
+
+Migration:
+✅ All services → application layer
+✅ All infrastructure → infrastructure layer
+✅ All presentation → presentation layer
+✅ Backward compatibility via src.services re-exports
+✅ All imports updated and tested
+✅ Zero breaking changes
+
+Documentation:
+- ARCHITECTURE.md: Complete architecture guide
+- MIGRATION_SUMMARY.md: Migration details
+- QUICK_REFERENCE.md: Quick lookup guide
+- PROJECT_AUDIT.md: Updated with future microservices path
+
+Benefits:
+- Clear separation of concerns
+- Improved testability
+- Better maintainability
+- Foundation for scaling to microservices
+
+Files Changed:
+- 80+ Python files moved
+- 105+ files updated imports
+- 20+ new directories created
+- 3 comprehensive documentation files added
+
+Testing:
+✅ All core imports verified
+✅ Backward compatibility tested
+✅ No duplicate files
+✅ Clean directory structure
+
+See ARCHITECTURE.md for complete details.

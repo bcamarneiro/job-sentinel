@@ -1,7 +1,7 @@
 """Tests for complete LangGraph workflow."""
 
 import pytest
-from src.agents.workflow import create_workflow, run_workflow
+from src.infrastructure.llm.agents.workflow import create_workflow, run_workflow
 
 
 class TestWorkflow:

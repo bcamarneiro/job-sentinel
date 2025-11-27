@@ -1,8 +1,8 @@
 """Tests for Parser Agent."""
 
 import pytest
-from src.agents.parser import ParserAgent
-from src.agents.state import AgentState
+from src.infrastructure.llm.agents.parser import ParserAgent
+from src.infrastructure.llm.agents.state import AgentState
 
 
 class TestParserAgent:

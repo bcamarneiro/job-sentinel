@@ -1,7 +1,7 @@
 """Tests for job description parser."""
 
 import pytest
-from src.parsers.simple_parser import SimpleParser
+from src.infrastructure.parsers.simple_parser import SimpleParser
 
 
 @pytest.fixture

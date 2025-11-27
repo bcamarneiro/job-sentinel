@@ -2,7 +2,7 @@
 """Test the LLM scraper with a faster, smaller model."""
 
 import logging
-from src.scrapers import LLMPlaywrightScraper
+from src.infrastructure.scrapers import LLMPlaywrightScraper
 
 logging.basicConfig(level=logging.DEBUG)
 logger = logging.getLogger(__name__)

@@ -2,9 +2,9 @@
 """Test script to verify unsupported ATS detection and LLM scraper fallback."""
 
 import logging
-from src.database.session import get_db
-from src.services.company import CompanyService
-from src.services.board_detection import BoardDetectionService
+from src.infrastructure.database.session import get_db
+from src.application.company.service import CompanyService
+from src.application.scraping.board_detection import BoardDetectionService
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)

@@ -2,8 +2,8 @@
 """Test self-healing for Buffer company."""
 
 import logging
-from src.database import get_session, Company
-from src.services.scraper import ScraperService
+from src.infrastructure.database import get_session, Company
+from src.application.scraping.orchestrator import ScraperService
 
 logging.basicConfig(
     level=logging.INFO,

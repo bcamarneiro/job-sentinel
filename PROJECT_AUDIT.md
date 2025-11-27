@@ -340,63 +340,280 @@ job-sentinel/
 
 ---
 
-## 8. Architecture Proposals
+## 8. Architecture Implementation
 
-### Option A: Monolith Cleanup (Recommended for Now)
+### ✅ **IMPLEMENTED: Clean Architecture (Option A)**
 
-**Keep current structure, improve organization:**
+**Date Completed:** November 27, 2025
+
+The codebase has been successfully refactored to follow clean architecture principles:
 
 ```
 src/
-├── core/               # NEW: Core domain models & interfaces
-│   ├── domain/        # Domain models separate from ORM
-│   ├── interfaces/    # Abstract base classes
-│   └── exceptions/    # Custom exceptions
-├── infrastructure/     # NEW: External concerns
-│   ├── database/      # Current database/
-│   ├── llm/          # Ollama clients
-│   └── http/         # HTTP clients
-├── application/        # NEW: Use cases & services
-│   ├── scraping/     # Scraping orchestration
-│   ├── matching/     # Matching orchestration
-│   └── discovery/    # Company discovery
-└── presentation/       # NEW: UI & CLI
-    ├── streamlit/    # Current pages/
-    └── cli/          # Current cli/
+├── core/                      # ✅ Domain logic (no dependencies)
+│   ├── domain/               # Domain models (pure Python)
+│   ├── interfaces/           # Abstract base classes
+│   │   └── base_service.py  # Base service interface
+│   └── exceptions/           # Custom exceptions
+│
+├── infrastructure/            # ✅ External concerns
+│   ├── database/             # SQLAlchemy models & sessions
+│   ├── llm/                  # LLM integrations
+│   │   ├── agents/          # LangGraph agents
+│   │   └── matchers/        # Matching logic
+│   ├── scrapers/            # Web scrapers (12 implementations)
+│   ├── workers/             # Background workers
+│   ├── parsers/             # Job parsers
+│   └── observability/       # Logging & monitoring
+│
+├── application/              # ✅ Business logic & use cases
+│   ├── scraping/            # Scraping orchestration
+│   ├── matching/            # Job matching service
+│   ├── discovery/           # Company discovery
+│   ├── company/             # Company management
+│   └── job/                 # Job management
+│
+└── presentation/             # ✅ User interfaces
+    ├── streamlit/           # Web UI
+    │   └── pages/          # UI pages
+    └── cli/                # CLI commands
+
+utils/                        # Shared utilities
+config.py                    # Configuration
 ```
 
+**Migration Results:**
+- ✅ All services moved to application layer
+- ✅ Infrastructure properly isolated
+- ✅ Backward compatibility maintained via `src.services` re-exports
+- ✅ Comprehensive architecture documentation in `ARCHITECTURE.md`
+- ✅ Import paths updated across codebase
+- ✅ Tests pass successfully
+
+**Benefits Achieved:**
+- Clear separation of concerns
+- Improved testability
+- Better maintainability
+- Foundation for future scaling
+
+**See:** `ARCHITECTURE.md` for complete documentation
+
+---
+
+## 9. Future: Path to Microservices
+
+### When to Migrate
+
+Consider microservices when you reach these thresholds:
+
+| Metric | Current | Microservices Threshold |
+|--------|---------|------------------------|
+| Companies | ~50 | >1000 |
+| Active Jobs | ~500 | >5000 |
+| Users | 1 (local) | Multiple/multi-tenant |
+| Team Size | 1 | >5 developers |
+| Deployment | Local | Cloud/distributed |
+
+### Migration Strategy: Strangler Fig Pattern
+
+**Approach:** Gradually extract services from the monolith without a big-bang rewrite.
+
+#### Phase 1: Add API Layer (2-4 weeks)
+```
+Current Monolith + New FastAPI Gateway
+│
+├── FastAPI Gateway (new)
+│   └── Routes to internal services
+│
+└── Existing Monolith
+    └── All services still internal
+```
+
+**Tasks:**
+1. Create FastAPI application
+2. Add endpoints that call application layer services
+3. Keep Streamlit UI calling services directly (for now)
+4. Add authentication/authorization
+5. Deploy both together
+
+**No breaking changes yet**
+
+#### Phase 2: Extract Scraping Service (4-6 weeks)
+```
+API Gateway
+├── → Scraping Service (extracted)
+│     ├── application/scraping/*
+│     ├── infrastructure/scrapers/*
+│     └── infrastructure/workers/*
+│
+└── → Monolith (reduced)
+      └── Everything else
+```
+
+**Tasks:**
+1. Create separate scraping-service repo
+2. Copy relevant code from application/scraping + infrastructure
+3. Add REST/gRPC endpoints
+4. Update gateway to route scraping requests to new service
+5. Add message queue (Redis/RabbitMQ) for async jobs
+6. Deploy scraping service independently
+7. Remove scraping code from monolith once verified
+
+**Migration script:**
+```bash
+# Create new service
+mkdir scraping-service
+cp -r src/application/scraping scraping-service/
+cp -r src/infrastructure/scrapers scraping-service/
+cp -r src/infrastructure/workers scraping-service/
+
+# Add API layer
+# Add Dockerfile
+# Update gateway routes
+```
+
+#### Phase 3: Extract Matching Service (4-6 weeks)
+```
+API Gateway
+├── → Scraping Service
+├── → Matching Service (extracted)
+│     ├── application/matching/*
+│     └── infrastructure/llm/*
+│
+└── → Monolith (reduced further)
+      └── Company/Job CRUD + UI
+```
+
+**Tasks:**
+1. Create matching-service repo
+2. Copy application/matching + infrastructure/llm
+3. Add endpoints for matching operations
+4. Update gateway routing
+5. Deploy independently
+
+#### Phase 4: Extract Data Services (2-3 weeks each)
+```
+API Gateway
+├── → Scraping Service
+├── → Matching Service
+├── → Company Service (extracted)
+└── → Job Service (extracted)
+```
+
+Each service gets:
+- Own database (or database schema)
+- Own API endpoints
+- Own deployment
+
+#### Phase 5: Migrate UI to API-only (2-3 weeks)
+```
+Web UI (Streamlit/React)
+    ↓ HTTP
+API Gateway
+├── → Scraping Service
+├── → Matching Service
+├── → Company Service
+└── → Job Service
+```
+
+**Monolith completely decomposed!**
+
+### Required Infrastructure Changes
+
+#### Message Queue (RabbitMQ/Redis)
+```python
+# Before (synchronous)
+scraper_service.scrape_company(company_id)
+
+# After (async via queue)
+queue.publish('scraping.jobs', {
+    'company_id': company_id,
+    'priority': 'high'
+})
+```
+
+#### Service Discovery (Consul/etcd)
+```yaml
+# Service registry
+services:
+  - name: scraping-service
+    instances:
+      - host: scraping-1.internal:8001
+      - host: scraping-2.internal:8001
+  - name: matching-service
+    instances:
+      - host: matching-1.internal:8002
+```
+
+#### API Gateway (Kong/Traefik)
+```yaml
+# Route configuration
+routes:
+  - path: /api/scraping/*
+    service: scraping-service
+
+  - path: /api/matching/*
+    service: matching-service
+
+  - path: /api/companies/*
+    service: company-service
+```
+
+#### Distributed Tracing (Jaeger/Zipkin)
+```python
+# Add tracing to each service
+from opentelemetry import trace
+
+tracer = trace.get_tracer(__name__)
+
+with tracer.start_as_current_span("scrape_company"):
+    # Service call traced across boundaries
+    scraper.scrape(company_id)
+```
+
+### Estimated Migration Timeline
+
+| Phase | Duration | Effort | Risk |
+|-------|----------|--------|------|
+| 1. API Layer | 2-4 weeks | Medium | Low |
+| 2. Scraping Service | 4-6 weeks | High | Medium |
+| 3. Matching Service | 4-6 weeks | High | Medium |
+| 4. Data Services | 6-9 weeks | Medium | Low |
+| 5. UI Migration | 2-3 weeks | Low | Low |
+| **Total** | **18-28 weeks** | | |
+
+**Total:** ~5-7 months for complete migration
+
+### Microservices Pros/Cons
+
 **Pros:**
-- Clearer boundaries
-- Easier to test
-- Minimal rewrite
+- ✅ Independent scaling (scraping vs matching)
+- ✅ Independent deployments (no downtime)
+- ✅ Technology flexibility (can use different stacks)
+- ✅ Team autonomy (own service, own decisions)
+- ✅ Fault isolation (one service down ≠ all down)
 
 **Cons:**
-- Still a monolith
-- Can't scale horizontally
+- ❌ Increased complexity (distributed systems)
+- ❌ Network overhead (inter-service calls)
+- ❌ Data consistency challenges (distributed transactions)
+- ❌ More infrastructure needed (monitoring, tracing, queues)
+- ❌ Harder to debug (calls span multiple services)
 
-### Option B: Microservices (Overkill for Now)
+### Recommendation: Stay Monolith Until...
 
-**Split into separate services:**
-- Scraping Service (async workers)
-- Matching Service (LLM calls)
-- API Gateway (FastAPI)
-- Web UI (Streamlit)
+**Current architecture (clean monolith) is sufficient until:**
+1. You need to scale scraping and matching independently
+2. You have >5 developers working on different areas
+3. You need multi-tenant isolation
+4. You're deploying to cloud with auto-scaling
 
-**Pros:**
-- Scales independently
-- Clear separation
+**The clean architecture provides:**
+- Clear service boundaries (easy extraction)
+- Isolated business logic (portable code)
+- Well-defined interfaces (stable contracts)
 
-**Cons:**
-- Much more complex
-- Need message queue (Redis/RabbitMQ)
-- Overkill for current scale
-
-### Recommendation: **Start with Option A**
-
-Refactor to clean architecture while keeping monolith. Only move to microservices if:
-- Need to handle >1000 companies
-- Multiple users/tenants
-- Want to sell as SaaS
+**This means:** Migration to microservices is low-risk when needed, because the hard work (modularization) is already done!
 
 ---
 

@@ -2,10 +2,10 @@
 """Job Sentinel - Streamlit GUI for managing job scraping and matching."""
 
 import streamlit as st
-from src.database.session import get_session
-from src.services.company import CompanyService
-from src.services.job import JobService
-from src.services.matching import MatchingService
+from src.infrastructure.database.session import get_session
+from src.application.company.service import CompanyService
+from src.application.job.service import JobService
+from src.application.matching.service import MatchingService
 from src.config import settings
 
 st.set_page_config(

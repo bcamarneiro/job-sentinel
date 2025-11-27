@@ -13,7 +13,7 @@ from typing import Optional
 
 from sqlalchemy.orm import Session
 
-from ..database.models import Company, JobPosting, UserProfile
+from src.infrastructure.database.models import Company, JobPosting, UserProfile
 
 logger = logging.getLogger(__name__)
 
@@ -133,7 +133,7 @@ def should_rematch_job(job: JobPosting, profile: Optional[UserProfile] = None) -
 
     # Check if profile version changed since last match
     if profile:
-        from ..database.models import MatchScore
+        from src.infrastructure.database.models import MatchScore
         # Note: This requires db session - see should_rematch_jobs_batch() for efficient batch checking
         pass
 
@@ -153,7 +153,7 @@ def should_rematch_jobs_batch(db: Session, profile: UserProfile, limit: int = 10
     Returns:
         List of job IDs that need rematching
     """
-    from ..database.models import MatchScore, MatchingInsights
+    from src.infrastructure.database.models import MatchScore, MatchingInsights
 
     # Find jobs that:
     # 1. Are flagged needs_rematch=True

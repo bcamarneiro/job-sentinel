@@ -2,8 +2,8 @@
 """Test URL detection logic."""
 
 import logging
-from src.database import get_session, Company
-from src.services.board_detection import BoardDetectionService
+from src.infrastructure.database import get_session, Company
+from src.application.scraping.board_detection import BoardDetectionService
 
 logging.basicConfig(
     level=logging.DEBUG,

@@ -2,7 +2,7 @@
 """Test the LLM-powered scraper on a real company."""
 
 import logging
-from src.scrapers import LLMPlaywrightScraper
+from src.infrastructure.scrapers import LLMPlaywrightScraper
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)

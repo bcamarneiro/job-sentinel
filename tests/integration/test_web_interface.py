@@ -42,11 +42,11 @@ def test_services():
     errors = []
 
     try:
-        from src.services.company import CompanyService
-        from src.services.job import JobService
-        from src.services.matching import MatchingService
-        from src.services.scraper import ScraperService
-        from src.database.session import get_session
+        from src.application.company.service import CompanyService
+        from src.application.job.service import JobService
+        from src.application.matching.service import MatchingService
+        from src.application.scraping.orchestrator import ScraperService
+        from src.infrastructure.database.session import get_session
 
         print("✓ Service imports OK")
 
@@ -97,7 +97,7 @@ def test_database_schema():
 
     try:
         from sqlalchemy import text
-        from src.database.session import get_session
+        from src.infrastructure.database.session import get_session
 
         with get_session() as db:
             # Check companies table

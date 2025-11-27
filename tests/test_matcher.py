@@ -1,8 +1,8 @@
 """Tests for job matching algorithm."""
 
 import pytest
-from src.database.models import JobPosting, Company
-from src.matchers.simple_matcher import SimpleMatcher
+from src.infrastructure.database.models import JobPosting, Company
+from src.infrastructure.llm.matchers.simple_matcher import SimpleMatcher
 
 
 @pytest.fixture

@@ -1,8 +1,8 @@
 """Tests for base agent classes."""
 
 import pytest
-from src.agents.base import BaseAgent, LLMAgent
-from src.agents.state import AgentState
+from src.infrastructure.llm.agents.base import BaseAgent, LLMAgent
+from src.infrastructure.llm.agents.state import AgentState
 
 
 class TestBaseAgent:
