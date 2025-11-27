@@ -1,74 +1,75 @@
 # Database Migrations
 
-This directory contains database migration scripts for the Job Sentinel application.
+This directory contains Alembic database migrations for Job Sentinel.
 
-## Available Migrations
+## Quick Start
 
-### add_board_config.py
-Adds `board_type` and `board_identifier` columns to the `companies` table.
-These columns are required for the scraping functionality to know which job board scraper to use and what identifier (company slug) to pass to it.
+### Creating a New Migration
 
-```bash
-python migrations/add_board_config.py
-```
-
-### add_match_fields.py
-Adds `reasons` and `missing_skills` columns to the `match_scores` table.
-These JSON columns provide structured information about why a job matched and what skills the candidate is missing.
+After modifying database models in `src/infrastructure/database/models.py`:
 
 ```bash
-python migrations/add_match_fields.py
+# Auto-generate migration from model changes
+./venv/bin/alembic revision --autogenerate -m "description_of_changes"
+
+# Review the generated migration in migrations/versions/
+# Edit if needed to ensure correctness
 ```
 
-### add_error_tracking.py
-Adds error tracking columns to the `companies` table for better failure monitoring.
-Tracks `last_error`, `last_error_at`, `error_type`, `needs_url_fix`, and `status`.
+### Running Migrations
 
 ```bash
-python migrations/add_error_tracking.py
+# Upgrade to latest version
+./venv/bin/alembic upgrade head
+
+# Upgrade by one version
+./venv/bin/alembic upgrade +1
+
+# Downgrade by one version
+./venv/bin/alembic downgrade -1
+
+# View current version
+./venv/bin/alembic current
+
+# View migration history
+./venv/bin/alembic history
 ```
 
-### add_observability_tables.py ⭐ NEW
-Creates three new tables for comprehensive observability and insights:
-
-- **scraping_attempts**: Detailed scraping logs including:
-  - ATS detection (which scraper was used and why)
-  - Brave Search usage for finding correct URLs
-  - Performance metrics (page load, parsing time)
-  - Error tracking (unknown ATS, 404s, parsing errors)
-  - Success/failure rates per company
-
-- **job_quality_metrics**: Job data quality assessment including:
-  - Field completeness scores
-  - Tech stack extraction quality
-  - Requirements classification (hard vs soft)
-  - Remote eligibility inference
-  - LLM parser confidence scores
-
-- **matching_insights**: Detailed match reasoning including:
-  - Skills gap analysis (what you have vs what's needed)
-  - Tech stack match breakdown
-  - Requirement flexibility analysis
-  - Improvement suggestions (skills to learn)
-  - Estimated score with improvements
+### Common Tasks
 
 ```bash
-python migrations/add_observability_tables.py
+# Check pending migrations
+./venv/bin/alembic current
+./venv/bin/alembic history
+
+# Show SQL without running migration (dry-run)
+./venv/bin/alembic upgrade head --sql
+
+# Stamp database to specific version (without running migrations)
+./venv/bin/alembic stamp head
 ```
 
-## Running Migrations
+## Migration Guidelines
 
-Migrations are safe to run multiple times - they check if tables/columns already exist before attempting to create them.
+1. **Always review auto-generated migrations** - Alembic's autogenerate is smart but not perfect
+2. **Test migrations both ways** - Ensure both upgrade and downgrade work correctly
+3. **Use descriptive names** - Migration names should clearly indicate what changed
+4. **One logical change per migration** - Makes rollbacks easier
+5. **Batch operations for SQLite** - The `render_as_batch=True` setting handles this automatically
 
-To run all migrations:
-```bash
-source venv/bin/activate
-python migrations/add_board_config.py
-python migrations/add_match_fields.py
-python migrations/add_error_tracking.py
-python migrations/add_observability_tables.py
-```
+## Important Notes
 
-## Note
+- **Database URL**: Configured automatically from `src.config.settings.database_url`
+- **SQLite Support**: Batch mode is enabled for SQLite ALTER operations
+- **Models**: All models are imported from `src.infrastructure.database.models.Base`
 
-These migrations are designed for SQLite. If you're using a different database, you may need to adjust the SQL syntax (particularly the PRAGMA commands for checking existing columns).
+## Manual Migrations (Archived)
+
+The old manual migration scripts have been moved to `migrations_manual_backup/`. These were:
+- `add_phase_fields.py` - 3-phase architecture fields
+- `add_error_tracking.py` - Error tracking enhancements
+- `add_board_config.py` - Board configuration
+- `add_observability_tables.py` - Scraping observability
+- `add_match_fields.py` - Matching fields
+
+All schema changes from these scripts are now captured in the initial Alembic migration.

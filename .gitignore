@@ -60,3 +60,6 @@ scraped_data/
 cache/
 profile.json
 data/profile.json
+
+# Migrations
+migrations_manual_backup/

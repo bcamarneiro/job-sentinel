@@ -98,7 +98,21 @@ def get_db() -> Generator[Session, None, None]:
 
 
 def init_db() -> None:
-    """Initialize database tables."""
-    from .models import Base
+    """Initialize database tables using Alembic migrations.
 
-    Base.metadata.create_all(bind=engine)
+    This function runs all pending Alembic migrations to bring the database
+    schema up to date. If the database is brand new, it will create all tables.
+
+    Note: This replaces the old approach of using Base.metadata.create_all()
+    which didn't provide migration tracking or versioning.
+    """
+    from alembic import command
+    from alembic.config import Config
+    import os
+
+    # Get the project root directory (where alembic.ini is located)
+    project_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(__file__))))
+    alembic_cfg = Config(os.path.join(project_root, "alembic.ini"))
+
+    # Run migrations to head (latest version)
+    command.upgrade(alembic_cfg, "head")
