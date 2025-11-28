@@ -7,12 +7,13 @@ by analyzing the page HTML structure.
 import json
 import logging
 from typing import Optional
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urljoin
 
 import httpx
 from bs4 import BeautifulSoup
 
 from src.config import settings
+
 from .base import BaseScraper, JobData
 from .browser_pool import get_browser_pool
 
@@ -37,8 +38,7 @@ class LLMPlaywrightScraper(BaseScraper):
 
         # Initialize Ollama client
         self.ollama_client = httpx.Client(
-            base_url=settings.ollama_base_url,
-            timeout=300.0  # Longer timeout for LLM generation (5 minutes)
+            base_url=settings.ollama_base_url, timeout=settings.matching_timeout_seconds
         )
 
     def __enter__(self):
@@ -94,13 +94,12 @@ class LLMPlaywrightScraper(BaseScraper):
             # Clean HTML for LLM processing
             cleaned_html = self._clean_html_for_llm(html_content)
 
-            logger.info(f"Sending HTML to Ollama ({self.model}) for extraction (length: {len(cleaned_html)} chars)")
+            logger.info(
+                f"Sending HTML to Ollama ({self.model}) for extraction (length: {len(cleaned_html)} chars)"
+            )
 
             # Use Claude to extract jobs
-            extracted_jobs = self._extract_jobs_with_llm(
-                cleaned_html,
-                company_name
-            )
+            extracted_jobs = self._extract_jobs_with_llm(cleaned_html, company_name)
 
             # Convert to JobData objects
             for job_dict in extracted_jobs:
@@ -110,7 +109,9 @@ class LLMPlaywrightScraper(BaseScraper):
 
                     # Skip jobs with obviously fake URLs
                     if job_url and self._is_fake_url(job_url):
-                        logger.warning(f"Skipping job with fake URL: {job_dict.get('title')} - {job_url}")
+                        logger.warning(
+                            f"Skipping job with fake URL: {job_dict.get('title')} - {job_url}"
+                        )
                         continue
 
                     # Make URL absolute if it exists
@@ -119,7 +120,9 @@ class LLMPlaywrightScraper(BaseScraper):
                     else:
                         # If no URL, use the careers page as fallback
                         job_url = careers_url
-                        logger.debug(f"No specific URL for {job_dict.get('title')}, using careers page")
+                        logger.debug(
+                            f"No specific URL for {job_dict.get('title')}, using careers page"
+                        )
 
                     job = JobData(
                         title=job_dict.get("title", "Unknown"),
@@ -157,18 +160,18 @@ class LLMPlaywrightScraper(BaseScraper):
 
         # Patterns that indicate fake/hallucinated URLs
         fake_patterns = [
-            r'/jobs?/\d{1,5}$',  # /job/123, /jobs/456
-            r'/positions?/\d{1,5}$',  # /position/123
-            r'/careers?/\d{1,5}$',  # /career/123
-            r'/openings?/\d{1,5}$',  # /opening/123
-            r'/apply/\d{1,5}$',  # /apply/123
-            r'[a-z]+\.com/jobs?/[a-z-]+\d{1,5}$',  # domain.com/jobs/title123
+            r"/jobs?/\d{1,5}$",  # /job/123, /jobs/456
+            r"/positions?/\d{1,5}$",  # /position/123
+            r"/careers?/\d{1,5}$",  # /career/123
+            r"/openings?/\d{1,5}$",  # /opening/123
+            r"/apply/\d{1,5}$",  # /apply/123
+            r"[a-z]+\.com/jobs?/[a-z-]+\d{1,5}$",  # domain.com/jobs/title123
         ]
 
         url_lower = url.lower()
 
         # Check for sequential fake IDs (123, 456, 789, 1011, etc.)
-        sequential_fakes = ['123', '456', '789', '1011', '1213', '1415', '1617', '1819', '2021']
+        sequential_fakes = ["123", "456", "789", "1011", "1213", "1415", "1617", "1819", "2021"]
         if any(fake_id in url_lower for fake_id in sequential_fakes):
             return True
 
@@ -198,9 +201,9 @@ class LLMPlaywrightScraper(BaseScraper):
                 '[class*="opening" i]',
                 'article[class*="job" i]',
                 'li[class*="job" i]',
-                '.job-listing',
-                '.job-item',
-                '.position-item',
+                ".job-listing",
+                ".job-item",
+                ".position-item",
             ]
 
             for selector in job_selectors:
@@ -238,7 +241,9 @@ class LLMPlaywrightScraper(BaseScraper):
             tag.decompose()
 
         # Remove comments
-        for comment in soup.find_all(text=lambda text: isinstance(text, str) and text.strip().startswith("<!--")):
+        for comment in soup.find_all(
+            text=lambda text: isinstance(text, str) and text.strip().startswith("<!--")
+        ):
             comment.extract()
 
         # Get main content area (try to find jobs container)
@@ -246,8 +251,14 @@ class LLMPlaywrightScraper(BaseScraper):
 
         # Try to find a container that likely has jobs
         job_containers = [
-            soup.find(id=lambda x: x and any(k in x.lower() for k in ["job", "career", "position", "opening"])),
-            soup.find(class_=lambda x: x and any(k in x.lower() for k in ["job", "career", "position", "opening"])),
+            soup.find(
+                id=lambda x: x
+                and any(k in x.lower() for k in ["job", "career", "position", "opening"])
+            ),
+            soup.find(
+                class_=lambda x: x
+                and any(k in x.lower() for k in ["job", "career", "position", "opening"])
+            ),
             soup.find("main"),
             soup.find(role="main"),
         ]
@@ -271,11 +282,7 @@ class LLMPlaywrightScraper(BaseScraper):
 
         return cleaned
 
-    def _extract_jobs_with_llm(
-        self,
-        html: str,
-        company_name: str
-    ) -> list[dict]:
+    def _extract_jobs_with_llm(self, html: str, company_name: str) -> list[dict]:
         """Use Claude to extract job postings from HTML.
 
         Args:
@@ -326,8 +333,8 @@ JSON OUTPUT:"""
                     "options": {
                         "temperature": 0.1,  # Low temperature for consistent extraction
                         "num_predict": 8192,  # Max tokens (enough for ~100+ jobs)
-                    }
-                }
+                    },
+                },
             )
             response.raise_for_status()
 
@@ -376,6 +383,7 @@ JSON OUTPUT:"""
             try:
                 # Find all complete JSON objects in the response
                 import re
+
                 # Look for complete job objects: {...}
                 object_pattern = r'\{[^{}]*"title"[^{}]*"url"[^{}]*\}'
                 matches = re.findall(object_pattern, response_text)
@@ -392,7 +400,9 @@ JSON OUTPUT:"""
                             continue
 
                     if partial_jobs:
-                        logger.info(f"Extracted {len(partial_jobs)} partial jobs from truncated response")
+                        logger.info(
+                            f"Extracted {len(partial_jobs)} partial jobs from truncated response"
+                        )
                         return partial_jobs
 
                 logger.warning("Could not extract any valid job objects from partial response")

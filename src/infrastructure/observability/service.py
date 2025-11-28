@@ -5,7 +5,13 @@ from typing import Optional
 
 from sqlalchemy.orm import Session
 
-from src.infrastructure.database.models import JobPosting, JobQualityMetrics, MatchScore, MatchingInsights
+from src.config import settings
+from src.infrastructure.database.models import (
+    JobPosting,
+    JobQualityMetrics,
+    MatchingInsights,
+    MatchScore,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -105,13 +111,15 @@ class ObservabilityService:
             remote_eligible = any(
                 keyword in remote_policy_lower for keyword in ["remote", "distributed", "anywhere"]
             )
-            accepts_international = "international" in remote_policy_lower or "worldwide" in remote_policy_lower
+            accepts_international = (
+                "international" in remote_policy_lower or "worldwide" in remote_policy_lower
+            )
             remote_confidence = 0.7
 
         # Create or update metrics
-        existing = self.db.query(JobQualityMetrics).filter(
-            JobQualityMetrics.job_id == job.id
-        ).first()
+        existing = (
+            self.db.query(JobQualityMetrics).filter(JobQualityMetrics.job_id == job.id).first()
+        )
 
         if existing:
             # Update existing
@@ -171,9 +179,9 @@ class ObservabilityService:
             MatchingInsights instance
         """
         # Get job quality metrics if available
-        job_metrics = self.db.query(JobQualityMetrics).filter(
-            JobQualityMetrics.job_id == job.id
-        ).first()
+        job_metrics = (
+            self.db.query(JobQualityMetrics).filter(JobQualityMetrics.job_id == job.id).first()
+        )
 
         # Job completeness
         job_info_complete = True
@@ -214,18 +222,18 @@ class ObservabilityService:
         if match_score.missing_skills:
             missing_skills = {"skills": match_score.missing_skills}
 
-        # Determine match quality
-        is_strong_match = match_score.score >= 85
+        # Determine match quality (using configured thresholds)
+        is_strong_match = match_score.score >= settings.high_priority_threshold
         is_dealbreaker = match_score.score < 50
         dealbreaker_reasons = None
         if is_dealbreaker:
             dealbreaker_reasons = {"reasons": ["Score below threshold"]}
 
-        # Recommendation
-        if match_score.score >= 85:
+        # Recommendation (using configured thresholds)
+        if match_score.score >= settings.high_priority_threshold:
             recommendation = "apply"
             recommendation_reasoning = "Strong match with high compatibility"
-        elif match_score.score >= 70:
+        elif match_score.score >= settings.min_match_score:
             recommendation = "consider"
             recommendation_reasoning = "Good match with some gaps"
         else:
@@ -239,12 +247,16 @@ class ObservabilityService:
         if missing_skills and match_score.score < 90:
             skills_to_learn = missing_skills
             estimated_score_with_improvements = min(100.0, match_score.score + 10)
-            profile_improvements = {"suggestions": ["Develop missing skills", "Highlight transferable experience"]}
+            profile_improvements = {
+                "suggestions": ["Develop missing skills", "Highlight transferable experience"]
+            }
 
         # Create or update insights
-        existing = self.db.query(MatchingInsights).filter(
-            MatchingInsights.match_score_id == match_score.id
-        ).first()
+        existing = (
+            self.db.query(MatchingInsights)
+            .filter(MatchingInsights.match_score_id == match_score.id)
+            .first()
+        )
 
         if existing:
             # Update existing
@@ -307,7 +319,7 @@ class ObservabilityService:
             self.db.query(JobPosting)
             .outerjoin(JobQualityMetrics)
             .filter(JobPosting.status == "active")
-            .filter(JobQualityMetrics.id == None)
+            .filter(JobQualityMetrics.id.is_(None))
         )
 
         if limit:
@@ -340,7 +352,7 @@ class ObservabilityService:
         query = (
             self.db.query(MatchScore)
             .outerjoin(MatchingInsights)
-            .filter(MatchingInsights.id == None)
+            .filter(MatchingInsights.id.is_(None))
         )
 
         if limit:

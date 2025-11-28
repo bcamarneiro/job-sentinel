@@ -33,10 +33,18 @@ class Settings(BaseSettings):
     scrape_delay_seconds: int = Field(default=2)
     max_concurrent_scrapes: int = Field(default=3)
     user_agent: str = Field(default="JobIntelligence/1.0")
+    http_timeout_seconds: int = Field(default=10)
+    playwright_timeout_ms: int = Field(default=30000)
+    playwright_button_timeout_ms: int = Field(default=1000)
+
+    # Caching
+    board_cache_ttl_hours: int = Field(default=24)
 
     # Matching
     min_match_score: int = Field(default=70)
     high_priority_threshold: int = Field(default=85)
+    matching_batch_size: int = Field(default=5)
+    matching_timeout_seconds: float = Field(default=300.0)  # 5 minutes
 
     # Scheduling
     morning_routine_hour: int = Field(default=6)
