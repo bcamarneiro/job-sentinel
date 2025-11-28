@@ -4,11 +4,12 @@ import logging
 import re
 from typing import Optional
 
-import requests
+import httpx
 from bs4 import BeautifulSoup
 
-from src.infrastructure.database.models import Company
 from src.core.interfaces.base_service import BaseService
+from src.infrastructure.database.models import Company
+from src.infrastructure.scrapers.http_pool import get_http_pool
 
 logger = logging.getLogger(__name__)
 
@@ -26,7 +27,9 @@ class URLHealingService(BaseService):
         super().__init__(db)
         self.brave_search_enabled = brave_search_enabled
 
-    def validate_url(self, url: str, company_name: str) -> tuple[bool, Optional[str], Optional[str]]:
+    def validate_url(
+        self, url: str, company_name: str
+    ) -> tuple[bool, Optional[str], Optional[str]]:
         """Validate if a URL exists and appears to be a job board.
 
         Args:
@@ -38,7 +41,7 @@ class URLHealingService(BaseService):
         """
         try:
             # Try to fetch the URL
-            response = requests.get(url, timeout=10, allow_redirects=True)
+            response = get_http_pool().client.get(url, timeout=10)
 
             if response.status_code == 404:
                 return False, "http_404", f"Page not found: {url}"
@@ -59,10 +62,10 @@ class URLHealingService(BaseService):
 
             return True, None, None
 
-        except requests.exceptions.Timeout:
+        except httpx.TimeoutException:
             return False, "timeout", f"Request timeout: {url}"
 
-        except requests.exceptions.ConnectionError:
+        except httpx.ConnectError:
             return False, "connection_error", f"Connection error: {url}"
 
         except Exception as e:
@@ -113,11 +116,7 @@ class URLHealingService(BaseService):
 
             # Check for job listing patterns (divs/sections with job-related classes)
             job_elements = soup.find_all(
-                attrs={
-                    "class": re.compile(
-                        r"(job|position|opening|career|vacancy)", re.IGNORECASE
-                    )
-                }
+                attrs={"class": re.compile(r"(job|position|opening|career|vacancy)", re.IGNORECASE)}
             )
 
             # Validate with relaxed criteria:
@@ -173,8 +172,6 @@ class URLHealingService(BaseService):
             logger.info(f"Searching for: {search_query}")
 
             # Import MCP client (will use the mcp__brave-search__brave_web_search tool)
-            import subprocess
-            import json
 
             # Call brave_web_search via MCP
             # This is a simplified approach - in production you'd use proper MCP client
@@ -187,7 +184,7 @@ class URLHealingService(BaseService):
             # Try to construct likely URLs first based on company name and domain
             if domain:
                 # Clean domain
-                parsed = urlparse(domain if domain.startswith('http') else f'https://{domain}')
+                parsed = urlparse(domain if domain.startswith("http") else f"https://{domain}")
                 base_domain = parsed.netloc or domain
 
                 # Try common patterns
@@ -204,7 +201,7 @@ class URLHealingService(BaseService):
 
             # Fallback: could integrate with MCP search here
             # For now, return None and rely on pattern matching
-            logger.info(f"No domain provided, cannot construct heuristic URLs")
+            logger.info("No domain provided, cannot construct heuristic URLs")
             return None
 
         except Exception as e:
@@ -222,18 +219,19 @@ class URLHealingService(BaseService):
         """
         # Extract clean domain from company.domain if it's a full URL
         from urllib.parse import urlparse
+
         clean_domain = None
 
         if company.domain:
             # If domain starts with http, extract the domain part
-            if company.domain.startswith('http'):
+            if company.domain.startswith("http"):
                 parsed = urlparse(company.domain)
                 clean_domain = parsed.netloc
             else:
                 clean_domain = company.domain
 
             # If domain extraction failed or looks invalid, try company name
-            if not clean_domain or '/' in clean_domain or clean_domain.startswith('apply.'):
+            if not clean_domain or "/" in clean_domain or clean_domain.startswith("apply."):
                 # Use company name to construct likely domain
                 clean_domain = f"{company.name.lower().replace(' ', '')}.com"
                 logger.info(f"Invalid domain, using company name: {clean_domain}")
@@ -269,9 +267,7 @@ class URLHealingService(BaseService):
 
         return False, None
 
-    def batch_heal_companies(
-        self, companies: list[Company], max_attempts: int = 10
-    ) -> dict:
+    def batch_heal_companies(self, companies: list[Company], max_attempts: int = 10) -> dict:
         """Attempt to heal URLs for multiple companies.
 
         Args:
@@ -291,7 +287,9 @@ class URLHealingService(BaseService):
 
             if success and new_url:
                 # Update company with new URL
-                company.domain = new_url.replace("https://", "").replace("http://", "").split("/")[0]
+                company.domain = (
+                    new_url.replace("https://", "").replace("http://", "").split("/")[0]
+                )
                 company.website = new_url
                 company.last_error = None
                 company.error_type = None

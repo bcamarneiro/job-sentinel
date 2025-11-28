@@ -3,12 +3,12 @@
 import logging
 from typing import Optional, Tuple
 
-import requests
 from bs4 import BeautifulSoup
 
 from src.core.interfaces.base_service import BaseService
 from src.infrastructure.cache import BoardDetectionCache
 from src.infrastructure.database.models import Company
+from src.infrastructure.scrapers.http_pool import get_http_pool
 
 from .detectors import (
     AshbyDetector,
@@ -501,7 +501,7 @@ class BoardDetectionService(BaseService):
 
             # Try fetching the page to analyze content
             try:
-                response = requests.get(company.website, timeout=10)
+                response = get_http_pool().client.get(company.website, timeout=10)
                 if response.status_code == 200:
                     board_type, board_identifier, unsupported_platform = (
                         self.detect_from_page_content(response.text, company.website)
@@ -581,7 +581,7 @@ class BoardDetectionService(BaseService):
         for url, expected_board_type, expected_identifier in patterns:
             try:
                 logger.info(f"Trying: {url}")
-                response = requests.get(url, timeout=10, allow_redirects=True)
+                response = get_http_pool().client.get(url, timeout=10)
 
                 if response.status_code == 200:
                     # First check URL pattern detection
@@ -688,10 +688,10 @@ class BoardDetectionService(BaseService):
                             )
                             continue
 
-            except requests.exceptions.Timeout:
+            except httpx.TimeoutException:
                 logger.debug(f"Timeout: {url}")
                 continue
-            except requests.exceptions.ConnectionError:
+            except httpx.ConnectError:
                 logger.debug(f"Connection error: {url}")
                 continue
             except Exception as e:
@@ -702,7 +702,7 @@ class BoardDetectionService(BaseService):
         # but couldn't detect a supported platform - use LLM scraper
         if company.website and company.website.startswith("http"):
             try:
-                response = requests.get(company.website, timeout=10)
+                response = get_http_pool().client.get(company.website, timeout=10)
                 if response.status_code == 200:
                     # Check if it looks like a job board
                     from src.application.discovery.url_healing import URLHealingService

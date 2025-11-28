@@ -11,6 +11,8 @@ import httpx
 
 from src.config import settings
 
+from .http_pool import get_http_pool
+
 
 @dataclass
 class CompanyData:
@@ -94,21 +96,33 @@ class JobData:
 
 
 class BaseScraper(ABC):
-    """Base class for all job board scrapers."""
+    """Base class for all job board scrapers.
 
-    def __init__(self, timeout: float = 15.0):
+    Uses a shared HTTP client pool for connection reuse and better performance.
+    """
+
+    def __init__(self, timeout: float = 15.0, use_shared_client: bool = True):
         """Initialize base scraper.
 
         Args:
             timeout: Request timeout in seconds (default: 15.0)
+            use_shared_client: Use shared HTTP pool (default: True for better performance)
         """
-        self.client = httpx.Client(
-            headers={
-                "User-Agent": settings.user_agent,
-            },
-            timeout=timeout,
-            follow_redirects=True,
-        )
+        if use_shared_client:
+            # Use shared client from pool (connection reuse, better performance)
+            self.client = get_http_pool().client
+            self._owns_client = False
+        else:
+            # Create dedicated client (for special cases)
+            self.client = httpx.Client(
+                headers={
+                    "User-Agent": settings.user_agent,
+                },
+                timeout=timeout,
+                follow_redirects=True,
+            )
+            self._owns_client = True
+
         self.delay = settings.scrape_delay_seconds
         self.timeout = timeout
 
@@ -116,7 +130,9 @@ class BaseScraper(ABC):
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb):
-        self.client.close()
+        # Only close if we own the client (not using shared pool)
+        if self._owns_client:
+            self.client.close()
 
     @abstractmethod
     def scrape_company(self, company_name: str, company_domain: str) -> list[JobData]:
@@ -157,11 +173,16 @@ class BaseScraper(ABC):
         """
         text = f"{title} {location or ''} {content}".lower()
 
-        if any(keyword in text for keyword in ["fully remote", "100% remote", "remote-first", "remote only"]):
+        if any(
+            keyword in text
+            for keyword in ["fully remote", "100% remote", "remote-first", "remote only"]
+        ):
             return "remote"
         elif any(keyword in text for keyword in ["hybrid", "flexible"]):
             return "hybrid"
-        elif any(keyword in text for keyword in ["remote", "work from home", "wfh", "work from anywhere"]):
+        elif any(
+            keyword in text for keyword in ["remote", "work from home", "wfh", "work from anywhere"]
+        ):
             return "remote"
         elif any(keyword in text for keyword in ["on-site", "onsite", "in-office", "in office"]):
             return "onsite"
@@ -184,5 +205,6 @@ class BaseScraper(ABC):
         time.sleep(self.delay)
 
     def close(self) -> None:
-        """Close the HTTP client."""
-        self.client.close()
+        """Close the HTTP client (only if we own it)."""
+        if self._owns_client:
+            self.client.close()
