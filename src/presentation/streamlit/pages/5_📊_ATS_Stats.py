@@ -1,12 +1,12 @@
 """ATS Platform Statistics Page - View supported and unsupported ATS platforms."""
 
-import streamlit as st
-from collections import Counter
 import re
+from collections import Counter
+
+import streamlit as st
 from sqlalchemy import func
 
 from src.infrastructure.database import Company, get_db
-
 
 st.set_page_config(page_title="ATS Statistics", page_icon="📊", layout="wide")
 
@@ -49,9 +49,7 @@ supported_platforms = (
 )
 
 # Get generic/LLM scraper usage
-generic_count = (
-    db.query(func.count(Company.id)).filter(Company.board_type == "generic").scalar()
-)
+generic_count = db.query(func.count(Company.id)).filter(Company.board_type == "generic").scalar()
 
 # Display metrics
 col1, col2, col3, col4 = st.columns(4)
@@ -102,9 +100,11 @@ if platform_counts:
                 "Platform": platform.title(),
                 "Detections": count,
                 "Example Company": company_examples.get(platform, ""),
-                "First Detected": detection_dates.get(platform, "").strftime("%Y-%m-%d")
-                if detection_dates.get(platform)
-                else "",
+                "First Detected": (
+                    detection_dates.get(platform, "").strftime("%Y-%m-%d")
+                    if detection_dates.get(platform)
+                    else ""
+                ),
             }
         )
 
@@ -113,7 +113,7 @@ if platform_counts:
     # Display as table
     st.dataframe(
         df,
-        use_container_width=True,
+        width="stretch",
         hide_index=True,
         column_config={
             "Platform": st.column_config.TextColumn("Platform", width="medium"),
@@ -122,12 +122,8 @@ if platform_counts:
                 width="small",
                 help="Number of times this platform was detected",
             ),
-            "Example Company": st.column_config.TextColumn(
-                "Example Company", width="medium"
-            ),
-            "First Detected": st.column_config.TextColumn(
-                "First Detected", width="small"
-            ),
+            "Example Company": st.column_config.TextColumn("Example Company", width="medium"),
+            "First Detected": st.column_config.TextColumn("First Detected", width="small"),
         },
     )
 
@@ -171,10 +167,7 @@ if generic_count and generic_count > 0:
 
     # Get companies using generic scraper
     generic_companies = (
-        db.query(Company)
-        .filter(Company.board_type == "generic")
-        .order_by(Company.name)
-        .all()
+        db.query(Company).filter(Company.board_type == "generic").order_by(Company.name).all()
     )
 
     if generic_companies:
@@ -193,7 +186,7 @@ if generic_count and generic_count > 0:
         df = pd.DataFrame(company_data)
         st.dataframe(
             df,
-            use_container_width=True,
+            width="stretch",
             hide_index=True,
             column_config={
                 "Company": st.column_config.TextColumn("Company", width="medium"),

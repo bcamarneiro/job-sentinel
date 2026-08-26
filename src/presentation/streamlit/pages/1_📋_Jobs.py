@@ -56,14 +56,14 @@ with get_session() as db:
         max_value=100,
         value=int(settings.min_match_score),
         step=5,
-        help=f"Filter jobs by minimum match score (default: {settings.min_match_score})",
+        help="Show only jobs scoring above this threshold. 80+ = excellent match, 60-79 = good match, 50-59 = fair match.",
     )
 
     # Company filter
     company_filter = st.sidebar.text_input(
         "Company Name",
         placeholder="Enter company name...",
-        help="Filter by company name (partial match)",
+        help="Filter by company name (partial match). Example: 'git' matches 'GitLab', 'GitHub'.",
     )
 
     # Limit results
@@ -73,7 +73,7 @@ with get_session() as db:
         max_value=200,
         value=50,
         step=10,
-        help="Maximum number of jobs to display",
+        help="Maximum number of jobs to display in the table. Increase if you want to see more results at once.",
     )
 
     # Action buttons in sidebar
@@ -96,7 +96,10 @@ with get_session() as db:
     )
 
     if st.sidebar.button(
-        "🎯 Match Unmatched Jobs", use_container_width=True, disabled=matching_in_progress
+        "🎯 Match Unmatched Jobs",
+        width="stretch",
+        disabled=matching_in_progress,
+        help="Score new jobs against your profile (0-100 scale). Takes ~30 seconds for 100 jobs. Matches are based on your skills, experience, and preferences.",
     ):
         # Initialize progress and queue
         st.session_state.progress_queue = Queue()
@@ -151,7 +154,11 @@ with get_session() as db:
         thread.start()
         st.rerun()
 
-    if st.sidebar.button("🔄 Refresh", use_container_width=True):
+    if st.sidebar.button(
+        "🔄 Refresh",
+        width="stretch",
+        help="Reload the page to see the latest jobs and match scores. Use after matching or scraping new jobs.",
+    ):
         st.rerun()
 
     # Process progress updates from queue
@@ -273,8 +280,8 @@ with get_session() as db:
 
     # Display table with selection
     event = st.dataframe(
-        df.drop(columns=["URL", "ID"]).style.applymap(color_score, subset=["Score"]),
-        use_container_width=True,
+        df.drop(columns=["URL", "ID"]).style.map(color_score, subset=["Score"]),
+        width="stretch",
         height=600,
         on_select="rerun",
         selection_mode="single-row",
@@ -285,7 +292,11 @@ with get_session() as db:
     col1, col2, col3 = st.columns([1, 1, 3])
 
     with col1:
-        if st.button("📥 Export to CSV", use_container_width=True):
+        if st.button(
+            "📥 Export to CSV",
+            width="stretch",
+            help="Download all filtered jobs as a spreadsheet for tracking applications offline. Includes all visible columns.",
+        ):
             csv = df.drop(columns=["ID"]).to_csv(index=False)
             st.download_button(
                 label="Download CSV",
@@ -295,7 +306,11 @@ with get_session() as db:
             )
 
     with col2:
-        if st.button("📊 Show Stats", use_container_width=True):
+        if st.button(
+            "📊 Show Stats",
+            width="stretch",
+            help="View detailed statistics about filtered jobs: score distribution, top companies, and remote policy breakdown.",
+        ):
             with st.expander("📈 Detailed Statistics", expanded=True):
                 st.write("**Score Distribution:**")
                 score_ranges = {
@@ -420,7 +435,7 @@ with get_session() as db:
                         )
                     st.markdown(f"**Salary:** {salary_str}")
 
-                st.link_button("🔗 View Job", selected_job.url, use_container_width=True)
+                st.link_button("🔗 View Job", selected_job.url, width="stretch")
 
                 if selected_match.score >= settings.high_priority_threshold:
                     st.success("✓ Excellent match!")

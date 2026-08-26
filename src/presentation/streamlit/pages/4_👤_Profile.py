@@ -1,8 +1,9 @@
 """Profile page - Configure skills and preferences for job matching."""
 
 import streamlit as st
-from src.infrastructure.database.session import get_session
+
 from src.infrastructure.database.models import UserProfile
+from src.infrastructure.database.session import get_session
 
 st.set_page_config(page_title="Profile", page_icon="👤", layout="wide")
 
@@ -10,13 +11,7 @@ st.title("👤 Your Profile")
 st.markdown("Configure your skills, preferences, and criteria for job matching")
 
 # Experience level mapping
-experience_map = {
-    "junior": 2,
-    "mid": 5,
-    "senior": 8,
-    "lead": 12,
-    "principal": 15
-}
+experience_map = {"junior": 2, "mid": 5, "senior": 8, "lead": 12, "principal": 15}
 
 experience_reverse_map = {v: k for k, v in experience_map.items()}
 
@@ -35,8 +30,8 @@ with get_session() as db:
                 "remote_preference": "remote",
                 "locations": ["Remote"],
                 "min_match_score": 60,
-                "exclude_keywords": []
-            }
+                "exclude_keywords": [],
+            },
         )
         db.add(profile)
         db.commit()
@@ -67,7 +62,8 @@ with col1:
     new_experience_level = st.selectbox(
         "Experience Level",
         options=["junior", "mid", "senior", "lead", "principal"],
-        index=["junior", "mid", "senior", "lead", "principal"].index(experience_level)
+        index=["junior", "mid", "senior", "lead", "principal"].index(experience_level),
+        help="Your current experience level. This helps filter jobs by seniority: Junior (0-3 years), Mid (3-7 years), Senior (7-12 years), Lead (12-18 years), Principal (18+ years).",
     )
 
 with col2:
@@ -87,7 +83,8 @@ with col1:
         "Enter skills (one per line)",
         value="\n".join(skills),
         placeholder="Python\nReact\nDocker\nAWS\nTypeScript\nNode.js",
-        height=200
+        height=200,
+        help="List all technologies and skills you're proficient in. Be specific (e.g., 'React', 'PostgreSQL', 'AWS Lambda'). These are used to calculate match scores (40% weight).",
     )
     new_skills = [s.strip() for s in skills_input.split("\n") if s.strip()]
 
@@ -102,7 +99,8 @@ with col2:
         "Enter preferred tech (one per line)",
         value="\n".join(preferred_tech),
         placeholder="Kubernetes\nGraphQL\nPostgreSQL\nReact\nTypeScript",
-        height=200
+        height=200,
+        help="Technologies you'd love to work with next. Jobs featuring these get bonus points (30% weight). Example: If you know Python but want to learn Go, add Go here.",
     )
     new_preferred_tech = [t.strip() for t in preferred_tech_input.split("\n") if t.strip()]
 
@@ -119,7 +117,8 @@ roles_input = st.text_area(
     "Enter desired roles (one per line)",
     value="\n".join(desired_roles) if desired_roles else "",
     placeholder="Senior Software Engineer\nFull Stack Developer\nTech Lead\nStaff Engineer",
-    height=150
+    height=150,
+    help="Job titles you're looking for. The matcher will prioritize jobs with similar titles. Example: 'Senior Backend Engineer', 'Full Stack Developer', 'DevOps Engineer'.",
 )
 new_desired_roles = [r.strip() for r in roles_input.split("\n") if r.strip()]
 
@@ -136,7 +135,8 @@ with col1:
     new_remote_preference = st.selectbox(
         "Remote Work Preference",
         options=["remote", "hybrid", "onsite", "any"],
-        index=["remote", "hybrid", "onsite", "any"].index(remote_preference)
+        index=["remote", "hybrid", "onsite", "any"].index(remote_preference),
+        help="Your preferred work arrangement. Jobs matching this get higher scores (15% weight). 'Any' = no preference, 'Remote' = 100% remote only, 'Hybrid' = flexible remote/office.",
     )
 
 with col2:
@@ -146,7 +146,7 @@ with col2:
         max_value=100,
         value=min_match_score,
         step=5,
-        help="Only show jobs with match score above this threshold"
+        help="Only show jobs scoring above this threshold on the Jobs page. Recommended: 60-70% for good coverage, 80%+ for only excellent matches.",
     )
 
 st.markdown("**Preferred Locations**")
@@ -154,7 +154,8 @@ locations_input = st.text_area(
     "Enter locations (one per line)",
     value="\n".join(locations),
     placeholder="Remote\nSan Francisco, CA\nNew York, NY\nLondon, UK",
-    height=100
+    height=100,
+    help="Locations you're willing to work from. Jobs in these locations get bonus points (10% weight). Add 'Remote' if you want remote jobs prioritized.",
 )
 new_locations = [loc.strip() for loc in locations_input.split("\n") if loc.strip()]
 
@@ -169,7 +170,8 @@ exclude_input = st.text_area(
     "Enter keywords to exclude (one per line)",
     value="\n".join(exclude_keywords),
     placeholder="Java\nPHP\nWindows Server\nOnsite only",
-    height=100
+    height=100,
+    help="Keywords that indicate jobs you don't want. Jobs containing these get a 20% score penalty. Example: 'Java', 'Windows', 'On-site required'.",
 )
 new_exclude_keywords = [k.strip() for k in exclude_input.split("\n") if k.strip()]
 
@@ -178,7 +180,8 @@ st.markdown("---")
 st.subheader("🔬 Matching Algorithm")
 
 with st.expander("ℹ️ How Job Matching Works"):
-    st.markdown("""
+    st.markdown(
+        """
     Job matching scores are calculated based on:
 
     1. **Skills Match (40%)**: Overlap between job tech stack and your skills
@@ -194,7 +197,8 @@ with st.expander("ℹ️ How Job Matching Works"):
     - 🔴 **0-39%**: Poor match - low relevance
 
     Jobs with excluded keywords get a 20% penalty to their score.
-    """)
+    """
+    )
 
 # Save Profile
 st.markdown("---")
@@ -202,7 +206,12 @@ st.markdown("---")
 col1, col2 = st.columns([3, 1])
 
 with col1:
-    if st.button("💾 Save Profile", use_container_width=True, type="primary"):
+    if st.button(
+        "💾 Save Profile",
+        width="stretch",
+        type="primary",
+        help="Save all profile changes to the database. Your updated preferences will be used for all future job matching.",
+    ):
         with get_session() as db:
             profile = db.query(UserProfile).first()
 
@@ -212,19 +221,13 @@ with col1:
 
             # Update profile
             profile.experience_years = experience_map[new_experience_level]
-            profile.skills = {
-                "technical": new_skills,
-                "preferred": new_preferred_tech
-            }
-            profile.desired_roles = {
-                "primary": new_desired_roles,
-                "secondary": []
-            }
+            profile.skills = {"technical": new_skills, "preferred": new_preferred_tech}
+            profile.desired_roles = {"primary": new_desired_roles, "secondary": []}
             profile.preferences = {
                 "remote_preference": new_remote_preference,
                 "locations": new_locations,
                 "min_match_score": new_min_match_score,
-                "exclude_keywords": new_exclude_keywords
+                "exclude_keywords": new_exclude_keywords,
             }
 
             db.commit()
@@ -232,7 +235,11 @@ with col1:
             st.rerun()
 
 with col2:
-    if st.button("🧪 Test Matching", use_container_width=True):
+    if st.button(
+        "🧪 Test Matching",
+        width="stretch",
+        help="Navigate to the Jobs page to see how your profile matches against scraped jobs. Run matching there to calculate scores.",
+    ):
         st.switch_page("pages/1_📋_Jobs.py")
 
 # Profile Summary
@@ -255,7 +262,8 @@ with col3:
 
 # Quick Tips
 st.markdown("---")
-st.info("""
+st.info(
+    """
 💡 **Tips for Better Matching:**
 - Be specific with your skills (e.g., "React" instead of "Frontend")
 - List your most important preferred technologies
@@ -263,4 +271,5 @@ st.info("""
 - Update your profile regularly as you learn new skills
 - Use exclude keywords to filter out jobs you're definitely not interested in
 - After saving, go to the Jobs page and click "Match Unmatched Jobs"
-""")
+"""
+)

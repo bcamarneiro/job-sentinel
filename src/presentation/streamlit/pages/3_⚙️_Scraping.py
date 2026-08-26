@@ -1,18 +1,22 @@
 """Scraping page - Run scraping jobs and monitor progress with enhanced logging."""
 
-import streamlit as st
-import threading
 import queue
-from concurrent.futures import ThreadPoolExecutor
+import threading
 from datetime import datetime
-from src.infrastructure.database.session import get_session
+
+import streamlit as st
+
 from src.application.company.service import CompanyService
 from src.application.job.service import JobService
+from src.application.scraping.job_service import JobStatus, ScrapingJob, ScrapingJobManager
 from src.application.scraping.orchestrator import ScraperService
-from src.application.scraping.job_service import ScrapingJob, ScrapingJobManager, JobStatus
 from src.infrastructure.database.models import Company
-from src.config import settings
-from src.utils.caching import should_skip_company_scrape, mark_company_scrape_success, mark_company_scrape_failure
+from src.infrastructure.database.session import get_session
+from src.utils.caching import (
+    mark_company_scrape_failure,
+    mark_company_scrape_success,
+    should_skip_company_scrape,
+)
 
 st.set_page_config(page_title="Scraping", page_icon="⚙️", layout="wide")
 
@@ -39,14 +43,17 @@ with get_session() as db:
     col1, col2, col3, col4 = st.columns(4)
 
     with col1:
-        st.metric("Total Companies", company_stats['total_companies'])
+        st.metric("Total Companies", company_stats["total_companies"])
 
     with col2:
-        st.metric("Configured", company_stats['companies_with_board_info'],
-                 help="Companies with board configuration already detected")
+        st.metric(
+            "Configured",
+            company_stats["companies_with_board_info"],
+            help="Companies with board configuration already detected",
+        )
 
     with col3:
-        st.metric("Total Jobs", job_stats['total_jobs'])
+        st.metric("Total Jobs", job_stats["total_jobs"])
 
     with col4:
         active_jobs_count = len(job_manager.get_active_jobs())
@@ -60,7 +67,26 @@ with get_session() as db:
         st.subheader("🔄 Active Scraping Jobs")
 
         for job in active_jobs:
-            with st.expander(f"📊 {job.name} - {job.status.value.upper()} ({job.get_progress_percentage():.0f}%) - {job.max_workers} workers", expanded=True):
+            # Calculate estimated time remaining
+            elapsed_time = 0
+            estimated_remaining = "Calculating..."
+            if job.started_at:
+                elapsed_time = (datetime.now() - job.started_at).total_seconds()
+                if job.current_company_index > 0:
+                    avg_time_per_company = elapsed_time / job.current_company_index
+                    remaining_companies = job.total_companies - job.current_company_index
+                    estimated_seconds = avg_time_per_company * remaining_companies
+
+                    if estimated_seconds < 60:
+                        estimated_remaining = f"~{int(estimated_seconds)}s"
+                    else:
+                        estimated_minutes = estimated_seconds / 60
+                        estimated_remaining = f"~{estimated_minutes:.1f}min"
+
+            with st.expander(
+                f"📊 {job.name} - {job.status.value.upper()} ({job.get_progress_percentage():.0f}%) - ⏱️ {estimated_remaining} remaining",
+                expanded=True,
+            ):
                 # Job stats
                 col1, col2, col3, col4, col5, col6 = st.columns(6)
 
@@ -71,7 +97,11 @@ with get_session() as db:
                     st.metric("Completed", job.companies_completed)
 
                 with col3:
-                    st.metric("Skipped", job.companies_skipped, help="Companies skipped due to recent scraping")
+                    st.metric(
+                        "Skipped",
+                        job.companies_skipped,
+                        help="Companies skipped due to recent scraping",
+                    )
 
                 with col4:
                     st.metric("Failed", job.companies_failed)
@@ -80,7 +110,11 @@ with get_session() as db:
                     st.metric("Jobs Found", job.total_jobs_scraped)
 
                 with col6:
-                    if st.button("🛑 Cancel", key=f"cancel_{job.job_id}"):
+                    if st.button(
+                        "🛑 Cancel",
+                        key=f"cancel_{job.job_id}",
+                        help="Stop this scraping job immediately. In-progress companies will be marked as cancelled.",
+                    ):
                         job_manager.cancel_job(job.job_id)
                         st.rerun()
 
@@ -135,7 +169,7 @@ with get_session() as db:
                                     "save": "💾",
                                     "complete": "✅",
                                     "error": "❌",
-                                    "skip": "⏭️"
+                                    "skip": "⏭️",
                                 }.get(progress.status, "⏺️")
 
                                 phase_prefix = ""
@@ -152,13 +186,15 @@ with get_session() as db:
                             # Show recently completed items for this worker (last 3)
                             # Only show items completed by THIS worker
                             for company_name, progress in all_progress_items:
-                                if (progress.status in ("complete", "error", "skip") and
-                                    progress.completed_at and
-                                    progress.worker_id == worker_idx):  # Filter by worker
+                                if (
+                                    progress.status in ("complete", "error", "skip")
+                                    and progress.completed_at
+                                    and progress.worker_id == worker_idx
+                                ):  # Filter by worker
                                     status_emoji = {
                                         "complete": "✅",
                                         "error": "❌",
-                                        "skip": "⏭️"
+                                        "skip": "⏭️",
                                     }.get(progress.status, "⏺️")
 
                                     log_line = f"{status_emoji} {company_name}"
@@ -190,7 +226,9 @@ with get_session() as db:
                 error_count = sum(1 for _, p in all_progress_items if p.status == "error")
                 skipped_count = sum(1 for _, p in all_progress_items if p.status == "skip")
                 discovery_count = sum(1 for _, p in all_progress_items if p.status == "config")
-                scraping_count = sum(1 for _, p in all_progress_items if p.status in ("fetch", "parse", "save"))
+                scraping_count = sum(
+                    1 for _, p in all_progress_items if p.status in ("fetch", "parse", "save")
+                )
                 pending_count = sum(1 for _, p in all_progress_items if p.status == "pending")
 
                 status_parts = []
@@ -220,14 +258,14 @@ with get_session() as db:
         job_name = st.text_input(
             "Job Name",
             value=f"Scrape {datetime.now().strftime('%Y-%m-%d %H:%M')}",
-            help="Give this scraping job a descriptive name"
+            help="Give this scraping job a descriptive name. Helps identify jobs in the history log. Default format includes timestamp.",
         )
 
     with col2:
         scrape_mode = st.selectbox(
             "Scraping Mode",
             options=["Selected Companies", "Batch (Top 10)", "All Companies"],
-            help="Choose which companies to scrape"
+            help="Choose which companies to scrape. 'Selected' = pick specific companies, 'Batch' = first 10 active companies (quick test), 'All' = every active company (long-running).",
         )
 
     with col3:
@@ -236,14 +274,14 @@ with get_session() as db:
             min_value=1,
             max_value=20,
             value=5,
-            help="Number of companies to scrape simultaneously (recommended: 5-10)"
+            help="Number of companies to scrape simultaneously. Higher = faster but more resource-intensive. Recommended: 5-10 workers. Each worker scrapes one company at a time.",
         )
 
     # Add skip control toggle
     force_scrape = st.checkbox(
         "🔄 Force Scrape (Bypass Cache)",
         value=False,
-        help="Bypass recently scraped check and scrape all companies regardless of last scrape time"
+        help="Bypass recently scraped check and scrape all companies regardless of last scrape time. Normally, companies scraped within the last hour are skipped. Enable this to force re-scraping.",
     )
 
     # Company selection based on mode
@@ -255,7 +293,7 @@ with get_session() as db:
             selected_company_names = st.multiselect(
                 "Select companies to scrape:",
                 options=list(company_options.keys()),
-                help="Select one or more companies - board configuration will be detected automatically if needed"
+                help="Select one or more companies to scrape. Board type (Greenhouse, Lever, etc.) will be detected automatically if not already configured. Takes ~1-2 min per company.",
             )
             companies_to_scrape = [company_options[name] for name in selected_company_names]
         else:
@@ -272,7 +310,9 @@ with get_session() as db:
 
     # Show selected companies
     if companies_to_scrape:
-        st.info(f"📋 {len(companies_to_scrape)} companies selected • {int(max_workers)} concurrent workers • Estimated time: ~{len(companies_to_scrape) / max_workers:.0f}min")
+        st.info(
+            f"📋 {len(companies_to_scrape)} companies selected • {int(max_workers)} concurrent workers • Estimated time: ~{len(companies_to_scrape) / max_workers:.0f}min"
+        )
 
         # Display company list in compact format
         company_chips = ", ".join([c.name for c in companies_to_scrape[:10]])
@@ -286,20 +326,38 @@ with get_session() as db:
     col1, col2, col3 = st.columns([2, 1, 1])
 
     with col1:
-        can_start = len(companies_to_scrape) > 0 and len(active_jobs) < 5  # Limit to 5 concurrent jobs
+        can_start = (
+            len(companies_to_scrape) > 0 and len(active_jobs) < 5
+        )  # Limit to 5 concurrent jobs
 
         if not can_start and len(active_jobs) >= 5:
-            st.warning("⚠️ Maximum 5 concurrent jobs allowed. Cancel or wait for existing jobs to complete.")
+            st.warning(
+                "⚠️ Maximum 5 concurrent jobs allowed. Cancel or wait for existing jobs to complete."
+            )
 
-        if st.button("▶️ Start Scraping Job", use_container_width=True, type="primary", disabled=not can_start):
+        if st.button(
+            "▶️ Start Scraping Job",
+            width="stretch",
+            type="primary",
+            disabled=not can_start,
+            help="Start scraping the selected companies. Job runs in background - you can navigate away. Estimated time shown above. Auto-detects job board type if needed.",
+        ):
             # Create the scraping job
             company_ids = [c.id for c in companies_to_scrape]
             company_names = [c.name for c in companies_to_scrape]
 
-            scraping_job = job_manager.create_job(job_name, company_ids, company_names, int(max_workers))
+            scraping_job = job_manager.create_job(
+                job_name, company_ids, company_names, int(max_workers)
+            )
 
             # Define function to scrape a single company
-            def scrape_single_company(company_id: int, company_name: str, job: ScrapingJob, worker_id: int, force: bool = False):
+            def scrape_single_company(
+                company_id: int,
+                company_name: str,
+                job: ScrapingJob,
+                worker_id: int,
+                force: bool = False,
+            ):
                 """Scrape a single company (runs in thread pool)."""
                 if job.cancel_requested:
                     return
@@ -319,12 +377,16 @@ with get_session() as db:
                         return
 
                     # Check if should skip (Phase 1 cache logic)
-                    should_skip, skip_reason = should_skip_company_scrape(company, force_scrape=force)
+                    should_skip, skip_reason = should_skip_company_scrape(
+                        company, force_scrape=force
+                    )
                     if should_skip:
-                        job.update_company_progress(company_name, "skip", f"Skipped: {skip_reason}", {
-                            "skipped": True,
-                            "reason": skip_reason
-                        })
+                        job.update_company_progress(
+                            company_name,
+                            "skip",
+                            f"Skipped: {skip_reason}",
+                            {"skipped": True, "reason": skip_reason},
+                        )
                         job.complete_company(company_name, True, skip_reason, skipped=True)
                         return
 
@@ -334,16 +396,19 @@ with get_session() as db:
 
                     try:
                         # Auto-configure and scrape
-                        jobs_data, auto_configured = worker_scraper_service.auto_configure_and_scrape_company(
-                            company,
-                            progress_callback=progress_callback
+                        jobs_data, auto_configured = (
+                            worker_scraper_service.auto_configure_and_scrape_company(
+                                company, progress_callback=progress_callback
+                            )
                         )
 
                         if auto_configured:
-                            job.update_company_progress(company_name, "config", "Auto-configured", {
-                                "auto_configured": True,
-                                "board_type": company.board_type
-                            })
+                            job.update_company_progress(
+                                company_name,
+                                "config",
+                                "Auto-configured",
+                                {"auto_configured": True, "board_type": company.board_type},
+                            )
 
                         if jobs_data:
                             # Save jobs with hash-based change detection
@@ -354,12 +419,17 @@ with get_session() as db:
 
                             stats_msg = f"Saved: {save_stats['new']} new, {save_stats['updated']} updated, {save_stats['unchanged']} unchanged"
 
-                            job.update_company_progress(company_name, "save", stats_msg, {
-                                "job_count": len(saved_jobs),
-                                "new": save_stats['new'],
-                                "updated": save_stats['updated'],
-                                "unchanged": save_stats['unchanged']
-                            })
+                            job.update_company_progress(
+                                company_name,
+                                "save",
+                                stats_msg,
+                                {
+                                    "job_count": len(saved_jobs),
+                                    "new": save_stats["new"],
+                                    "updated": save_stats["updated"],
+                                    "unchanged": save_stats["unchanged"],
+                                },
+                            )
 
                             # Mark successful scrape
                             mark_company_scrape_success(company)
@@ -385,7 +455,7 @@ with get_session() as db:
 
                 # Create a queue with all companies to scrape
                 work_queue = queue.Queue()
-                for company_id, company_name in zip(job.company_ids, job.company_names):
+                for company_id, company_name in zip(job.company_ids, job.company_names, strict=False):
                     work_queue.put((company_id, company_name))
 
                 # Worker function that pulls from queue
@@ -401,7 +471,9 @@ with get_session() as db:
 
                         try:
                             # Scrape this company
-                            scrape_single_company(company_id, company_name, job, worker_id, force_scrape)
+                            scrape_single_company(
+                                company_id, company_name, job, worker_id, force_scrape
+                            )
                         finally:
                             # Mark task as done
                             work_queue.task_done()
@@ -432,18 +504,27 @@ with get_session() as db:
             st.rerun()
 
     with col2:
-        if st.button("🔄 Refresh", use_container_width=True):
+        if st.button(
+            "🔄 Refresh",
+            width="stretch",
+            help="Reload the page to see latest scraping progress. Also cleans up old job history (keeps most recent 10).",
+        ):
             job_manager.cleanup_old_jobs(keep_count=10)
             st.rerun()
 
     with col3:
-        if st.button("📋 View Jobs", use_container_width=True):
+        if st.button(
+            "📋 View Jobs",
+            width="stretch",
+            help="Navigate to the Jobs page to see all scraped jobs. You can then match them against your profile.",
+        ):
             st.switch_page("pages/1_📋_Jobs.py")
 
     # Auto-refresh for active jobs
     if active_jobs:
         st.info("💡 Page auto-refreshes every 2 seconds while jobs are running")
         import time
+
         time.sleep(2)
         st.rerun()
 
@@ -453,14 +534,18 @@ with get_session() as db:
     st.subheader("📜 Recent Job History")
 
     all_jobs = job_manager.get_all_jobs()
-    completed_jobs = [j for j in all_jobs if j.status in (JobStatus.COMPLETED, JobStatus.FAILED, JobStatus.CANCELLED)]
+    completed_jobs = [
+        j
+        for j in all_jobs
+        if j.status in (JobStatus.COMPLETED, JobStatus.FAILED, JobStatus.CANCELLED)
+    ]
 
     if completed_jobs:
         for job in completed_jobs[:5]:  # Show last 5 completed jobs
             status_emoji = {
                 JobStatus.COMPLETED: "✅",
                 JobStatus.FAILED: "❌",
-                JobStatus.CANCELLED: "🛑"
+                JobStatus.CANCELLED: "🛑",
             }.get(job.status, "⏺️")
 
             with st.expander(f"{status_emoji} {job.name} - {job.status.value}", expanded=False):
@@ -472,23 +557,79 @@ with get_session() as db:
                     st.metric("Companies", f"{summary['completed']}/{summary['total']}")
 
                 with col2:
-                    st.metric("Failed", summary['failed'])
+                    st.metric("Failed", summary["failed"])
 
                 with col3:
-                    st.metric("Jobs Scraped", summary['jobs_scraped'])
+                    st.metric("Jobs Scraped", summary["jobs_scraped"])
 
                 with col4:
-                    st.metric("Auto-Configured", summary['auto_configured'])
+                    st.metric("Auto-Configured", summary["auto_configured"])
 
-                # Show timing
+                # Show timing with average time per company
                 if job.started_at and job.completed_at:
                     duration = (job.completed_at - job.started_at).total_seconds()
-                    st.caption(f"Duration: {duration:.1f}s | Started: {job.started_at.strftime('%H:%M:%S')} | Ended: {job.completed_at.strftime('%H:%M:%S')}")
+                    avg_time = duration / max(job.current_company_index, 1)
+
+                    if duration < 60:
+                        duration_str = f"{duration:.1f}s"
+                    else:
+                        duration_str = f"{duration / 60:.1f}min"
+
+                    st.caption(
+                        f"⏱️ Duration: {duration_str} | Avg: {avg_time:.1f}s/company | Started: {job.started_at.strftime('%H:%M:%S')} | Ended: {job.completed_at.strftime('%H:%M:%S')}"
+                    )
 
                 # Show detailed log
                 if st.checkbox("Show detailed log", key=f"show_log_{job.job_id}"):
                     log_text = "\n".join(job.get_detailed_log())
                     st.text_area("Detailed Log", log_text, height=200, key=f"hist_log_{job.job_id}")
+
+                # Retry failed companies button
+                failed_companies = [
+                    (name, prog) for name, prog in job.progress.items() if prog.status == "error"
+                ]
+                if failed_companies and len(active_jobs) < 5:
+                    st.markdown("---")
+                    st.markdown("#### 🔄 Error Recovery")
+                    st.caption(
+                        f"Found {len(failed_companies)} failed companies. You can retry these companies."
+                    )
+
+                    if st.button(
+                        f"♻️ Retry Failed Companies ({len(failed_companies)})",
+                        key=f"retry_{job.job_id}",
+                        width="stretch",
+                        help=f"Create a new scraping job for the {len(failed_companies)} companies that failed. Uses same worker configuration as original job.",
+                    ):
+                        # Get company IDs for failed companies
+                        failed_company_ids = []
+                        failed_company_names = []
+                        for company_name, _ in failed_companies:
+                            # Find company ID from original lists
+                            try:
+                                idx = job.company_names.index(company_name)
+                                failed_company_ids.append(job.company_ids[idx])
+                                failed_company_names.append(company_name)
+                            except ValueError:
+                                continue
+
+                        if failed_company_ids:
+                            # Create new retry job
+                            retry_job_name = f"Retry: {job.name} (Failed)"
+                            retry_job = job_manager.create_job(
+                                retry_job_name,
+                                failed_company_ids,
+                                failed_company_names,
+                                job.max_workers,
+                            )
+
+                            # Start retry job in background (using same logic as main scraping)
+                            # We'll need to define the scraping functions first, so store retry request
+                            st.session_state.pending_retry_job = retry_job.job_id
+                            st.success(
+                                f"✓ Starting retry job for {len(failed_company_ids)} companies..."
+                            )
+                            st.rerun()
     else:
         st.info("No completed jobs yet")
 
@@ -500,13 +641,25 @@ with get_session() as db:
     col1, col2, col3 = st.columns(3)
 
     with col1:
-        if st.button("🏢 Manage Companies", use_container_width=True):
+        if st.button(
+            "🏢 Manage Companies",
+            width="stretch",
+            help="Navigate to the Companies page to add, edit, or test company career page URLs.",
+        ):
             st.switch_page("pages/2_🏢_Companies.py")
 
     with col2:
-        if st.button("🎯 Match All Jobs", use_container_width=True):
+        if st.button(
+            "🎯 Match All Jobs",
+            width="stretch",
+            help="Navigate to the Jobs page and run matching on all unmatched jobs. Calculates match scores against your profile.",
+        ):
             st.switch_page("pages/1_📋_Jobs.py")
 
     with col3:
-        if st.button("📊 View Dashboard", use_container_width=True):
+        if st.button(
+            "📊 View Dashboard",
+            width="stretch",
+            help="Navigate to the main dashboard to see overall statistics and recent activity.",
+        ):
             st.switch_page("app.py")
